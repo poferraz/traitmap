@@ -1,0 +1,12 @@
+[
+ {
+  "scope": "app",
+  "theme": "refract",
+  "shape": "app screen",
+  "axes": "light/grotesk-sans/cool",
+  "signature": "rotatable 3-tier WebGL TGA glass tower",
+  "prompt": "TGA 3D Personality Explorer",
+  "date": "2026-12-10",
+  "mode": "build"
+ }
+]
