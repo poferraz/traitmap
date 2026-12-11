@@ -94,6 +94,17 @@ export function buildProfileSvg(
   renderEdgeGroup(model.edges.traits, 0.03, 0.74);
   renderEdgeGroup(model.edges.metaTraits, 0.02, 0.82);
 
+  const labelParts: string[] = [];
+  const pushPillLabel = (cx: number, cy: number, text: string, fontSize: number, bold: boolean) => {
+    const pillH = Math.round(fontSize * 1.65);
+    const pillW = Math.max(48, Math.round(text.length * fontSize * 0.56 + fontSize * 1.25));
+    const rx = (pillH / 2).toFixed(1);
+    labelParts.push(
+      `<rect x="${(cx - pillW / 2).toFixed(1)}" y="${(cy - pillH / 2).toFixed(1)}" width="${pillW}" height="${pillH}" rx="${rx}" fill="#ffffff" fill-opacity="0.94" stroke="${palette.rule}" stroke-width="1"/>`,
+      `<text x="${cx}" y="${(cy + fontSize * 0.35).toFixed(1)}" text-anchor="middle" font-size="${fontSize}" font-weight="${bold ? '600' : '500'}" fill="${palette.ink}">${escapeXml(text)}</text>`
+    );
+  };
+
   // Facets
   for (const f of model.facets) {
     const p = layout.positions[f.id];
@@ -103,9 +114,9 @@ export function buildProfileSvg(
     const color = palette.traits[f.traitId] ?? palette.edgePos;
     const lbl = getConstructLabel(f.id, f.name);
     parts.push(
-      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" fill-opacity="0.9" stroke="#ffffff" stroke-width="1.5"/>`,
-      `<text x="${cx}" y="${cy + r + 12}" text-anchor="middle" font-size="10" fill="${palette.ink}">${escapeXml(lbl.shortLabel)} (${Math.round(score.percentile)}%)</text>`
+      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" fill-opacity="0.9" stroke="#ffffff" stroke-width="1.5"/>`
     );
+    pushPillLabel(cx, cy + r + 13, `${lbl.shortLabel} (${Math.round(score.percentile)}%)`, 10, false);
   }
 
   // Traits
@@ -117,9 +128,9 @@ export function buildProfileSvg(
     const color = palette.traits[t.id] ?? palette.edgePos;
     const lbl = getConstructLabel(t.id, t.name);
     parts.push(
-      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" stroke="#ffffff" stroke-width="2"/>`,
-      `<text x="${cx}" y="${cy - r - 7}" text-anchor="middle" font-size="12.5" font-weight="600" fill="${palette.ink}">${escapeXml(lbl.consumerName)} (${Math.round(score.percentile)}%)</text>`
+      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" stroke="#ffffff" stroke-width="2"/>`
     );
+    pushPillLabel(cx, cy - r - 14, `${lbl.consumerName} (${Math.round(score.percentile)}%)`, 12, true);
   }
 
   // Meta-Traits
@@ -131,10 +142,19 @@ export function buildProfileSvg(
     const color = palette.metaTraits[m.id] ?? palette.edgePos;
     const lbl = getConstructLabel(m.id, m.name);
     parts.push(
-      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>`,
-      `<text x="${cx}" y="${cy - r - 9}" text-anchor="middle" font-size="14.5" font-weight="600" fill="${palette.ink}">${escapeXml(lbl.consumerName)} · ${escapeXml(lbl.academicName)} (${Math.round(score.percentile)}%)</text>`
+      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>`
+    );
+    pushPillLabel(
+      cx,
+      cy - r - 16,
+      `${lbl.consumerName} · ${lbl.academicName} (${Math.round(score.percentile)}%)`,
+      13.5,
+      true
     );
   }
+
+  // Render all pill labels on top so lines never cut across text
+  parts.push(...labelParts);
 
   // Colorblind-safe footer legend
   parts.push(

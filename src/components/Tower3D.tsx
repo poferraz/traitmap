@@ -293,6 +293,86 @@ function GlassSlab({
   );
 }
 
+/** Builds a centered rounded-rectangle THREE.Shape for crisp floating label pills. */
+function createRoundedRectShape(width: number, height: number, radius: number): THREE.Shape {
+  const s = new THREE.Shape();
+  const hw = width * 0.5;
+  const hh = height * 0.5;
+  const r = Math.min(radius, hw, hh);
+  s.moveTo(-hw + r, -hh);
+  s.lineTo(hw - r, -hh);
+  s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+  s.lineTo(hw, hh - r);
+  s.quadraticCurveTo(hw, hh, hw - r, hh);
+  s.lineTo(-hw + r, hh);
+  s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+  s.lineTo(-hw, -hh + r);
+  s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+  return s;
+}
+
+/** Crisp white rounded pill badge behind 3D node labels so edges never cross through text. */
+function LabelPill({
+  text,
+  fontSize,
+  position,
+  palette,
+  isSelected = false,
+}: {
+  text: string;
+  fontSize: number;
+  position: [number, number, number];
+  palette: ResolvedPalette;
+  isSelected?: boolean;
+}) {
+  const pillW = Math.max(fontSize * 3.8, text.length * fontSize * 0.55 + fontSize * 1.3);
+  const pillH = fontSize * 1.7;
+  const pillR = pillH * 0.46;
+
+  const { fillGeom, borderGeom } = useMemo(() => {
+    const fillShape = createRoundedRectShape(pillW, pillH, pillR);
+    const borderShape = createRoundedRectShape(pillW + 0.045, pillH + 0.045, pillR + 0.02);
+    return {
+      fillGeom: new THREE.ShapeGeometry(fillShape),
+      borderGeom: new THREE.ShapeGeometry(borderShape),
+    };
+  }, [pillW, pillH, pillR]);
+
+  useEffect(() => {
+    return () => {
+      fillGeom.dispose();
+      borderGeom.dispose();
+    };
+  }, [fillGeom, borderGeom]);
+
+  return (
+    <Billboard position={position}>
+      <mesh geometry={borderGeom} position={[0, 0, -0.012]} renderOrder={10}>
+        <meshBasicMaterial
+          color={isSelected ? palette.ink : palette.rule}
+          transparent
+          opacity={0.96}
+          toneMapped={false}
+        />
+      </mesh>
+      <mesh geometry={fillGeom} position={[0, 0, -0.006]} renderOrder={11}>
+        <meshBasicMaterial color="#FFFFFF" transparent opacity={0.94} toneMapped={false} />
+      </mesh>
+      <Text
+        position={[0, 0, 0.008]}
+        renderOrder={12}
+        fontSize={fontSize}
+        color={palette.ink}
+        anchorX="center"
+        anchorY="middle"
+        fontWeight={isSelected ? 600 : 500}
+      >
+        {text}
+      </Text>
+    </Billboard>
+  );
+}
+
 /** Smooth 3D cylindrical cable with solid slate-blue (+r) or striped vermilion-ivory (-r) material. */
 function CableTube({
   start,
@@ -849,18 +929,13 @@ function TowerScene({
             )}
 
             {showLabel && (
-              <Billboard position={[0, radius * 2 + 0.24, 0]}>
-                <Text
-                  fontSize={0.23}
-                  color={palette.ink}
-                  anchorX="center"
-                  anchorY="bottom"
-                  outlineWidth={0.025}
-                  outlineColor={palette.paper}
-                >
-                  {`${label.shortLabel} (${Math.round(pct)}%)`}
-                </Text>
-              </Billboard>
+              <LabelPill
+                text={`${label.shortLabel} (${Math.round(pct)}%)`}
+                fontSize={0.21}
+                position={[0, radius * 2 + 0.34, 0]}
+                palette={palette}
+                isSelected={isSelected}
+              />
             )}
           </group>
         );
@@ -929,18 +1004,13 @@ function TowerScene({
               </mesh>
             )}
 
-            <Billboard position={[0, radius * 2 + 0.28, 0]}>
-              <Text
-                fontSize={isMobile ? 0.29 : 0.31}
-                color={palette.ink}
-                anchorX="center"
-                anchorY="bottom"
-                outlineWidth={0.03}
-                outlineColor={palette.paper}
-              >
-                {`${label.shortLabel} (${Math.round(pct)}%)`}
-              </Text>
-            </Billboard>
+            <LabelPill
+              text={`${label.shortLabel} (${Math.round(pct)}%)`}
+              fontSize={isMobile ? 0.25 : 0.27}
+              position={[0, radius * 2 + 0.38, 0]}
+              palette={palette}
+              isSelected={isSelected}
+            />
           </group>
         );
       })}
@@ -1014,18 +1084,13 @@ function TowerScene({
               </mesh>
             )}
 
-            <Billboard position={[0, radius * 2 + (m.id === 'm_1' ? 0.44 : 0.24), 0]}>
-              <Text
-                fontSize={isMobile ? 0.28 : 0.29}
-                color={palette.ink}
-                anchorX="center"
-                anchorY="bottom"
-                outlineWidth={0.03}
-                outlineColor={palette.paper}
-              >
-                {`${label.consumerName} (${Math.round(pct)}%)`}
-              </Text>
-            </Billboard>
+            <LabelPill
+              text={`${label.consumerName} (${Math.round(pct)}%)`}
+              fontSize={isMobile ? 0.25 : 0.26}
+              position={[0, radius * 2 + (m.id === 'm_1' ? 0.56 : 0.36), 0]}
+              palette={palette}
+              isSelected={isSelected}
+            />
           </group>
         );
       })}

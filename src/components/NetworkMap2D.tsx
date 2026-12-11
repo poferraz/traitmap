@@ -247,7 +247,7 @@ export function NetworkMap2D({
           })}
         </g>
 
-        {/* Nodes */}
+        {/* Pass 1: Node Circles */}
         {nodes.map((n) => {
           const isSelected = selectedId === n.id;
           const isDimmed = selectedId !== null && !isSelected && !nodeMap.get(selectedId);
@@ -268,17 +268,6 @@ export function NetworkMap2D({
               <circle cx={n.x} cy={n.y} r={n.r} fill={n.color} stroke="#FFFFFF" strokeWidth="2.2" />
               <text
                 x={n.x}
-                y={n.y + n.r + 14}
-                textAnchor="middle"
-                fontSize={n.tier === 'facet' ? 10.5 : 12}
-                fontWeight={isSelected ? '600' : '500'}
-                fill={palette.ink}
-                fontFamily="Funnel Sans, sans-serif"
-              >
-                {n.label}
-              </text>
-              <text
-                x={n.x}
                 y={n.y + 4}
                 textAnchor="middle"
                 fontSize={n.tier === 'facet' ? 9 : 11}
@@ -287,6 +276,51 @@ export function NetworkMap2D({
                 fontFamily="Spline Sans Mono, monospace"
               >
                 {n.pct}
+              </text>
+            </g>
+          );
+        })}
+
+        {/* Pass 2: Top-Layer Pill Labels (never overlapped by edges or circles) */}
+        {nodes.map((n) => {
+          const isSelected = selectedId === n.id;
+          const isDimmed = selectedId !== null && !isSelected && !nodeMap.get(selectedId);
+          const fontSize = n.tier === 'facet' ? 10 : 11.5;
+          const pillH = n.tier === 'facet' ? 16 : 20;
+          const pillW = Math.max(42, n.label.length * (n.tier === 'facet' ? 5.6 : 6.7) + 14);
+          const labelY = n.y + n.r + 12;
+
+          return (
+            <g
+              key={`lbl_${n.id}`}
+              style={{ cursor: 'pointer' }}
+              opacity={isDimmed ? 0.45 : 1}
+              onClick={(ev) => {
+                ev.stopPropagation();
+                onSelectNode(isSelected ? null : n.id);
+              }}
+            >
+              <rect
+                x={n.x - pillW / 2}
+                y={labelY - pillH / 2}
+                width={pillW}
+                height={pillH}
+                rx={pillH / 2}
+                fill="#FFFFFF"
+                fillOpacity="0.95"
+                stroke={isSelected ? palette.ink : palette.rule}
+                strokeWidth={isSelected ? 1.5 : 1}
+              />
+              <text
+                x={n.x}
+                y={labelY + fontSize * 0.35}
+                textAnchor="middle"
+                fontSize={fontSize}
+                fontWeight={isSelected ? '600' : '500'}
+                fill={palette.ink}
+                fontFamily="Funnel Sans, sans-serif"
+              >
+                {n.label}
               </text>
             </g>
           );
