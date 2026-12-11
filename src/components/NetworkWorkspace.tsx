@@ -322,7 +322,13 @@ export function NetworkWorkspace({
           )}
           {viewMode === '3d' && (
             <div className="canvas-orbit-hint">
-              {isMobile ? 'Drag 3D tower to orbit · Tap node or chip below' : 'Drag to orbit · Scroll to zoom · Click node'}
+              {selectedId
+                ? isMobile
+                  ? 'Node focused · Pinch to zoom closer · Tap background to reset'
+                  : 'Node focused · Scroll to zoom closer · Click empty space to reset'
+                : isMobile
+                  ? 'Drag 3D tower to orbit · Tap node or chip below'
+                  : 'Drag to orbit · Scroll to zoom · Click any sphere to zoom in'}
             </div>
           )}
         </div>

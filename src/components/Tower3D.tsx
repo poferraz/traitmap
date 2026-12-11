@@ -15,6 +15,7 @@ import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getConstructLabel } from '../data/labels';
 import type { ProfileResult, TgaModel } from '../types/tga';
 import type { ResolvedPalette } from '../theme/palette';
+import { computeNodeFocusView, type NodeFocusView } from '../viz/cameraFocus';
 import type { TowerLayout3D } from '../viz/layout3d';
 
 export type EdgeFilterMode = 'all' | 'positive' | 'negative' | 'patterns';
@@ -141,6 +142,7 @@ function CameraRig({
   autoRotate,
   showItemLayer,
   isMobile,
+  selectedNodeFocus,
 }: {
   preset: CameraPreset;
   tierFocus: TierFocus;
@@ -148,9 +150,10 @@ function CameraRig({
   autoRotate: boolean;
   showItemLayer: boolean;
   isMobile: boolean;
+  selectedNodeFocus: NodeFocusView | null;
 }) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
   const animRef = useRef<{
     active: boolean;
     targetPos: THREE.Vector3;
@@ -161,25 +164,110 @@ function CameraRig({
     targetLook: new THREE.Vector3(...CAMERA_PRESETS.iso.target),
   });
 
+  const activePointersRef = useRef<Set<number>>(new Set());
+  const zoomGuideUntilRef = useRef<number>(0);
+  const prevDistRef = useRef<number>(Infinity);
+  const prevSelectionIdRef = useRef<string | null>(null);
+
   useEffect(() => {
-    const baseCfg = tierFocus === 'all' ? CAMERA_PRESETS[preset] : TIER_CAMERA_PRESETS[tierFocus];
-    const yOffset = showItemLayer && tierFocus === 'all' ? -1.4 : 0;
-    const distBoost = (showItemLayer && tierFocus === 'all' ? 1.15 : 1.0) * (isMobile ? 1.08 : 1.0);
-    animRef.current = {
-      active: true,
-      targetPos: new THREE.Vector3(baseCfg.pos[0] * distBoost, baseCfg.pos[1] + yOffset, baseCfg.pos[2] * distBoost),
-      targetLook: new THREE.Vector3(baseCfg.target[0], baseCfg.target[1] + yOffset, baseCfg.target[2]),
+    const dom = gl.domElement;
+    const onPointerDown = (e: PointerEvent) => {
+      activePointersRef.current.add(e.pointerId);
     };
-  }, [preset, tierFocus, presetNonce, showItemLayer, isMobile]);
+    const onPointerUp = (e: PointerEvent) => {
+      activePointersRef.current.delete(e.pointerId);
+    };
+    const onWheel = (e: WheelEvent) => {
+      if (e.deltaY < 0 && selectedNodeFocus) {
+        animRef.current.active = false;
+        zoomGuideUntilRef.current = performance.now() + 300;
+      }
+    };
+    dom.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('pointerup', onPointerUp);
+    window.addEventListener('pointercancel', onPointerUp);
+    dom.addEventListener('wheel', onWheel, { passive: true });
+    return () => {
+      dom.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('pointerup', onPointerUp);
+      window.removeEventListener('pointercancel', onPointerUp);
+      dom.removeEventListener('wheel', onWheel);
+    };
+  }, [gl, selectedNodeFocus]);
+
+  useEffect(() => {
+    const nextSelId = selectedNodeFocus?.id ?? null;
+    const selectionChanged = nextSelId !== prevSelectionIdRef.current;
+    prevSelectionIdRef.current = nextSelId;
+    zoomGuideUntilRef.current = 0;
+
+    if (selectedNodeFocus && selectionChanged) {
+      animRef.current = {
+        active: true,
+        targetPos: new THREE.Vector3(...selectedNodeFocus.idealPos),
+        targetLook: new THREE.Vector3(...selectedNodeFocus.target),
+      };
+      prevDistRef.current = Infinity;
+      return;
+    }
+
+    if (!selectedNodeFocus || !selectionChanged) {
+      const baseCfg = tierFocus === 'all' ? CAMERA_PRESETS[preset] : TIER_CAMERA_PRESETS[tierFocus];
+      const yOffset = showItemLayer && tierFocus === 'all' ? -1.4 : 0;
+      const distBoost = (showItemLayer && tierFocus === 'all' ? 1.15 : 1.0) * (isMobile ? 1.08 : 1.0);
+      animRef.current = {
+        active: true,
+        targetPos: new THREE.Vector3(baseCfg.pos[0] * distBoost, baseCfg.pos[1] + yOffset, baseCfg.pos[2] * distBoost),
+        targetLook: new THREE.Vector3(baseCfg.target[0], baseCfg.target[1] + yOffset, baseCfg.target[2]),
+      };
+      prevDistRef.current = Infinity;
+    }
+  }, [preset, tierFocus, presetNonce, showItemLayer, isMobile, selectedNodeFocus]);
 
   useFrame((_, delta) => {
-    if (!animRef.current.active || !controlsRef.current) return;
-    const alpha = Math.min(1, delta * 6.0);
-    camera.position.lerp(animRef.current.targetPos, alpha);
-    controlsRef.current.target.lerp(animRef.current.targetLook, alpha);
-    controlsRef.current.update();
-    if (camera.position.distanceTo(animRef.current.targetPos) < 0.04) {
-      animRef.current.active = false;
+    const controls = controlsRef.current;
+    if (!controls) return;
+
+    if (animRef.current.active) {
+      const alpha = Math.min(1, delta * 6.2);
+      camera.position.lerp(animRef.current.targetPos, alpha);
+      controls.target.lerp(animRef.current.targetLook, alpha);
+      controls.update();
+      if (
+        camera.position.distanceTo(animRef.current.targetPos) < 0.04 &&
+        controls.target.distanceTo(animRef.current.targetLook) < 0.03
+      ) {
+        animRef.current.active = false;
+      }
+      prevDistRef.current = camera.position.distanceTo(controls.target);
+      return;
+    }
+
+    if (!selectedNodeFocus) return;
+
+    const curDist = camera.position.distanceTo(controls.target);
+    const pointerCount = activePointersRef.current.size;
+
+    // Detect pinch zoom-in (2+ touch pointers shrinking distance)
+    if (pointerCount >= 2 && curDist < prevDistRef.current - 0.01) {
+      zoomGuideUntilRef.current = performance.now() + 240;
+    }
+    prevDistRef.current = curDist;
+
+    // Steer camera cleanly toward the ball's best unobstructed angle while zooming in
+    if (performance.now() < zoomGuideUntilRef.current && pointerCount !== 1) {
+      const targetVec = new THREE.Vector3(...selectedNodeFocus.target);
+      const bestDirVec = new THREE.Vector3(...selectedNodeFocus.bestDir);
+      controls.target.lerp(targetVec, Math.min(1, delta * 10));
+
+      const offset = camera.position.clone().sub(controls.target);
+      const dist = Math.max(2.1, offset.length());
+      if (dist > 0.001) {
+        const curDir = offset.normalize();
+        curDir.lerp(bestDirVec, Math.min(1, delta * 5.2)).normalize();
+        camera.position.copy(controls.target).addScaledVector(curDir, dist);
+      }
+      controls.update();
     }
   });
 
@@ -189,9 +277,9 @@ function CameraRig({
       makeDefault
       enableDamping
       dampingFactor={0.08}
-      minDistance={5}
+      minDistance={selectedNodeFocus ? 2.1 : 5}
       maxDistance={36}
-      autoRotate={autoRotate}
+      autoRotate={autoRotate && !selectedNodeFocus}
       autoRotateSpeed={0.5}
       onStart={() => {
         animRef.current.active = false;
@@ -614,6 +702,21 @@ function TowerScene({
   const getTraitRadius = (id: string) => 0.27 + ((profile.traits[id]?.percentile ?? 50) / 100) * 0.24;
   const getMetaRadius = (id: string) => 0.35 + ((profile.metaTraits[id]?.percentile ?? 50) / 100) * 0.25;
 
+  const selectedNodeFocus = useMemo<NodeFocusView | null>(() => {
+    if (!selectedId) return null;
+    const pos = layout.positions[selectedId];
+    if (!pos) return null;
+    let radius = 0.28;
+    if (pos.tier === 'facet') {
+      radius = 0.17 + ((profile.facets[selectedId]?.percentile ?? 50) / 100) * 0.21;
+    } else if (pos.tier === 'trait') {
+      radius = 0.27 + ((profile.traits[selectedId]?.percentile ?? 50) / 100) * 0.24;
+    } else if (pos.tier === 'meta') {
+      radius = 0.35 + ((profile.metaTraits[selectedId]?.percentile ?? 50) / 100) * 0.25;
+    }
+    return computeNodeFocusView(pos, radius, isMobile);
+  }, [selectedId, layout.positions, profile, isMobile]);
+
   const tubularSegs = isMobile ? 14 : 20;
   const radialSegs = isMobile ? 7 : 10;
 
@@ -632,6 +735,7 @@ function TowerScene({
         autoRotate={autoRotate}
         showItemLayer={showItemLayer}
         isMobile={isMobile}
+        selectedNodeFocus={selectedNodeFocus}
       />
 
       {/* Architectural Float-Glass Slabs (top surface sits at layout.tierY.*) */}
