@@ -1,4 +1,6 @@
-import { ArrowRight, Compass, Play, RotateCcw, Sparkles } from 'lucide-react';
+import { useState } from 'react';
+import { ArrowRight, ChevronsDownUp, ChevronsUpDown, Compass, Play, RotateCcw, ShieldCheck } from 'lucide-react';
+import { getConstructLabel } from '../data/labels';
 import type { AssessmentMode, TgaModel } from '../types/tga';
 
 interface OverviewScreenProps {
@@ -24,204 +26,289 @@ export function OverviewScreen({
   onSelectDemo,
   onOpenExistingMap,
 }: OverviewScreenProps) {
+  const [expandedTraits, setExpandedTraits] = useState(false);
+
   const targetTotal = savedMode === 'full' ? model.meta.fullFormItems : model.meta.shortFormItems;
   const hasSavedProgress = savedAnsweredCount > 0 && !activeDemoName;
 
   return (
-    <section className="overview-grid" aria-labelledby="overview-heading">
-      <div className="clear-panel" style={{ padding: 'var(--space-xl)' }}>
-        <h1 id="overview-heading" className="display-head overview-hero-title">
-          See how your personality fits together in three dimensions
+    <section className="landing-grid" aria-labelledby="overview-heading">
+      {/* Primary Landing Hook & CTA */}
+      <div className="atlas-card landing-hero">
+        <div className="eyebrow-row">
+          <span className="eyebrow-pill">Vanderbilt TGA · 2025</span>
+          <span className="eyebrow-meta tabular">N = {model.meta.sampleSize.toLocaleString()}</span>
+        </div>
+
+        <h1 id="overview-heading" className="display-head landing-title">
+          Map your personality as a living trait network.
         </h1>
-        <p className="overview-lead">
-          Based on Vanderbilt University and collaborators&apos; Taxonomic Graph Analysis
-          (Samo et al., 2025) across <span className="tabular">{model.meta.sampleSize.toLocaleString()}</span> people,
-          this interactive 3D map replaces rigid labels with a living hierarchy of traits and real-world tensions.
+
+        <p className="landing-lead">
+          See how your 28 everyday tendencies reinforce or counterbalance one another across 6 broad traits and 3 core forces—calculated privately on your device, with zero rigid four-letter boxes.
         </p>
 
+        {/* Resume Banner (only when local answers exist) */}
         {hasSavedProgress && (
-          <div
-            className="clear-well"
-            style={{
-              padding: 'var(--space-md)',
-              marginBottom: 'var(--space-lg)',
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'space-between',
-              gap: 'var(--space-md)',
-              flexWrap: 'wrap',
-            }}
-          >
+          <div className="atlas-well resume-banner">
             <div>
-              <div style={{ fontWeight: 500, color: 'var(--color-ink)' }}>
-                Saved local progress ({savedAnsweredCount} of {targetTotal} items answered)
+              <div className="resume-title">
+                Saved progress ({savedAnsweredCount} of {targetTotal} items answered)
               </div>
-              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-muted)' }}>
-                Stored only in your browser. Continue where you stopped or view your current 3D tower.
+              <div className="resume-sub">
+                Stored only in your browser. Continue where you left off or inspect your current 3D map.
               </div>
             </div>
-            <div style={{ display: 'flex', gap: 'var(--space-xs)', flexWrap: 'wrap' }}>
+            <div className="resume-actions">
               <button type="button" className="btn btn-primary" onClick={onResumeAssessment}>
-                <span>Resume</span>
+                <span>Resume ({savedAnsweredCount}/{targetTotal})</span>
                 <ArrowRight size={15} />
               </button>
               <button type="button" className="btn btn-secondary" onClick={onOpenExistingMap}>
-                <span>View Current Map</span>
+                <span>View 3D Map</span>
               </button>
             </div>
           </div>
         )}
 
-        <div className="mode-list" aria-label="Choose how to begin">
-          <div className="mode-row">
-            <div>
-              <div style={{ fontWeight: 500, fontSize: 'var(--text-md)', color: 'var(--color-ink)' }}>
-                Quick Map (84 items, about 7 minutes)
-              </div>
-              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)', marginTop: '2px' }}>
-                Top 3 highest-loading items per facet (mean correlation r ={' '}
-                <span className="tabular">{model.meta.meanShortFormFacetR.toFixed(2)}</span> with full TGA).
-                You can upgrade to all 221 items anytime without re-answering.
-              </div>
-            </div>
+        {/* Primary CTA (single #254EDB action above the fold) */}
+        {!hasSavedProgress && (
+          <div className="landing-primary-cta">
             <button
               type="button"
-              className="btn btn-primary"
-              onClick={() => onStartAssessment('short', hasSavedProgress && savedMode !== 'short')}
+              className="btn btn-primary btn-cta-lg"
+              onClick={() => onStartAssessment('short', false)}
             >
-              <Play size={15} />
-              <span>Start Quick Map</span>
+              <Play size={16} />
+              <span>Map My Personality (~7 min)</span>
             </button>
-          </div>
-
-          <div className="mode-row">
-            <div>
-              <div style={{ fontWeight: 500, fontSize: 'var(--text-md)', color: 'var(--color-ink)' }}>
-                Precision TGA Map (221 items, about 18 minutes)
-              </div>
-              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)', marginTop: '2px' }}>
-                The complete published TGA instrument reproduced directly from the public-domain IPIP-NEO dataset.
-              </div>
-            </div>
             <button
               type="button"
               className="btn btn-secondary"
-              onClick={() => onStartAssessment('full', false)}
+              onClick={() => onSelectDemo(demoPersonas[0]?.id ?? '')}
             >
-              <span>Start Full Map</span>
-              <ArrowRight size={15} />
-            </button>
-          </div>
-
-          <div className="mode-row">
-            <div>
-              <div style={{ fontWeight: 500, fontSize: 'var(--text-md)', color: 'var(--color-ink)' }}>
-                Explore a Sample 3D Tower First
-              </div>
-              <div style={{ fontSize: 'var(--text-sm)', color: 'var(--color-ink-2)', marginTop: '2px' }}>
-                Inspect how the rotatable 3-tier tower works using contrasting demo profiles before taking the test.
-              </div>
-              <div style={{ display: 'flex', gap: 'var(--space-xs)', flexWrap: 'wrap', marginTop: 'var(--space-sm)' }}>
-                {demoPersonas.map((demo) => (
-                  <button
-                    key={demo.id}
-                    type="button"
-                    className={`chip ${activeDemoName === demo.label ? 'is-active' : ''}`}
-                    onClick={() => onSelectDemo(demo.id)}
-                    title={demo.summary}
-                  >
-                    <Compass size={14} />
-                    <span>{demo.label}</span>
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        </div>
-
-        {hasSavedProgress && (
-          <div style={{ marginTop: 'var(--space-md)' }}>
-            <button
-              type="button"
-              className="btn btn-quiet"
-              onClick={() => onStartAssessment('short', true)}
-            >
-              <RotateCcw size={14} />
-              <span>Start fresh from item 1</span>
+              <Compass size={15} />
+              <span>Preview Sample 3D Map</span>
             </button>
           </div>
         )}
-      </div>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-md)' }}>
-        <div className="clear-panel" style={{ padding: 'var(--space-lg)' }}>
-          <h2 className="display-head" style={{ fontSize: 'var(--text-xl)', marginBottom: 'var(--space-sm)' }}>
-            How your individual map works
-          </h2>
-          <p style={{ fontSize: 'var(--text-sm)', lineHeight: 1.6, color: 'var(--color-ink-2)', marginBottom: 'var(--space-md)' }}>
-            A statistical network cannot be estimated from a single person alone. Instead, this atlas separates what is
-            uniquely yours from the empirically measured structure across 149,337 people:
-          </p>
-
-          <table className="tier-table">
-            <thead>
-              <tr>
-                <th>Visual Layer</th>
-                <th>What It Shows</th>
-                <th>Source</th>
-              </tr>
-            </thead>
-            <tbody>
-              <tr>
-                <td style={{ fontWeight: 500 }}>Top plane (3 nodes)</td>
-                <td>Stability, Plasticity, Disinhibition</td>
-                <td>Your deterministic percentile</td>
-              </tr>
-              <tr>
-                <td style={{ fontWeight: 500 }}>Middle plane (6 nodes)</td>
-                <td>Neuroticism, Sociability, Conscientiousness, Integrity, Openness, Impulsivity</td>
-                <td>Your deterministic percentile</td>
-              </tr>
-              <tr>
-                <td style={{ fontWeight: 500 }}>Bottom plane (28 nodes)</td>
-                <td>28 narrow facets (toggleable 221-item base layer underneath)</td>
-                <td>Your deterministic percentile</td>
-              </tr>
-              <tr>
-                <td style={{ fontWeight: 500 }}>Green and red edges</td>
-                <td>Empirical partial correlations showing how facets reinforce or oppose one another</td>
-                <td>Samo et al. (2025) TGA graph</td>
-              </tr>
-              <tr>
-                <td style={{ fontWeight: 500 }}>Synergy & tension highlights</td>
-                <td>Where your scores ride along typical clusters vs. break the population pattern</td>
-                <td>Computed deterministically</td>
-              </tr>
-            </tbody>
-          </table>
+        {/* Trust Strip */}
+        <div className="trust-strip" role="note" aria-label="Privacy and scientific baseline">
+          <ShieldCheck size={14} style={{ flexShrink: 0 }} />
+          <span>Vanderbilt 2025 · 100% Local in Browser · Non-Clinical</span>
         </div>
 
-        <div className="clear-panel" style={{ padding: 'var(--space-lg)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-xs)', marginBottom: 'var(--space-xs)' }}>
-            <Sparkles size={16} style={{ color: 'var(--color-accent)' }} />
-            <h2 className="display-head" style={{ fontSize: 'var(--text-lg)' }}>
-              Private, deterministic, non-clinical
-            </h2>
+        {/* Mode Selection Cards */}
+        <div className="mode-section" aria-label="Assessment depth options">
+          <div className="section-eyebrow">Choose Assessment Depth</div>
+          <div className="mode-cards">
+            <div className="mode-card is-recommended">
+              <div className="mode-card-head">
+                <div>
+                  <span className="badge-soft">Recommended · ~7 min</span>
+                  <h2 className="display-head mode-card-title">Quick Map (84 items)</h2>
+                </div>
+                <span className="tabular mode-stat">r = {model.meta.meanShortFormFacetR.toFixed(2)}</span>
+              </div>
+              <p className="mode-card-desc">
+                Top 3 items per facet for rapid mobile completion. Upgrade to all 221 items anytime without repeating a single question.
+              </p>
+              <button
+                type="button"
+                className={hasSavedProgress ? 'btn btn-secondary' : 'btn btn-quiet-border'}
+                onClick={() => onStartAssessment('short', hasSavedProgress && savedMode !== 'short')}
+              >
+                <span>{hasSavedProgress && savedMode === 'short' ? 'Continue Quick Map' : 'Start 84-Item Quick Map'}</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
+
+            <div className="mode-card">
+              <div className="mode-card-head">
+                <div>
+                  <span className="badge-neutral">Full Precision · ~18 min</span>
+                  <h2 className="display-head mode-card-title">Complete TGA (221 items)</h2>
+                </div>
+                <span className="tabular mode-stat">28 facets</span>
+              </div>
+              <p className="mode-card-desc">
+                The full published Vanderbilt IPIP-NEO hierarchy for maximum facet resolution across every item.
+              </p>
+              <button
+                type="button"
+                className="btn btn-quiet-border"
+                onClick={() => onStartAssessment('full', false)}
+              >
+                <span>Start 221-Item Precision Map</span>
+                <ArrowRight size={14} />
+              </button>
+            </div>
           </div>
-          <ul
-            style={{
-              margin: 0,
-              paddingLeft: 'var(--space-md)',
-              fontSize: 'var(--text-sm)',
-              lineHeight: 1.65,
-              color: 'var(--color-ink-2)',
-            }}
-          >
-            <li>All scoring runs deterministically inside your browser using published EGAnet loadings.</li>
-            <li>Your answers stay in local browser storage with zero backend database or tracking.</li>
-            <li>Optional AI reflection and Nano Banana 3 studio exports run strictly via your own BYOK API key.</li>
-            <li>Educational self-exploration only, not a clinical or diagnostic tool.</li>
-          </ul>
+
+          {hasSavedProgress && (
+            <div style={{ marginTop: 'var(--space-xs)' }}>
+              <button
+                type="button"
+                className="btn btn-quiet"
+                onClick={() => onStartAssessment('short', true)}
+              >
+                <RotateCcw size={14} />
+                <span>Start fresh from item 1</span>
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Right / Second Column: Interactive 3-Tier Teaser + Sample Personas */}
+      <div className="landing-side">
+        <div className="atlas-card teaser-card">
+          <div className="teaser-header">
+            <div>
+              <div className="section-eyebrow">
+                {expandedTraits ? 'Tier 2 · 6 Broad Traits Expanded' : 'Tier 1 · 3 Core Forces'}
+              </div>
+              <h2 className="display-head" style={{ fontSize: 'var(--text-xl)', marginTop: '2px' }}>
+                Interactive Trait Preview
+              </h2>
+            </div>
+            <button
+              type="button"
+              className="chip"
+              aria-expanded={expandedTraits}
+              onClick={() => setExpandedTraits((v) => !v)}
+            >
+              {expandedTraits ? <ChevronsDownUp size={14} /> : <ChevronsUpDown size={14} />}
+              <span>{expandedTraits ? 'Collapse to 3' : 'Expand 6 traits'}</span>
+            </button>
+          </div>
+
+          <div className="teaser-svg-wrap">
+            <svg
+              viewBox="0 0 340 245"
+              className="teaser-svg"
+              role="img"
+              aria-label="Preview of 3 core personality forces connecting to 6 traits"
+            >
+              {/* Meta-Trait Links */}
+              <line x1="170" y1="48" x2="72" y2="128" stroke="#3B5B78" strokeWidth="2" strokeOpacity="0.7" />
+              <line x1="170" y1="48" x2="268" y2="128" stroke="#C93B2B" strokeWidth="2" strokeDasharray="5 4" strokeOpacity="0.8" />
+              <line x1="72" y1="128" x2="268" y2="128" stroke="#3B5B78" strokeWidth="1.6" strokeOpacity="0.5" />
+
+              {expandedTraits && (
+                <g>
+                  {/* Meta -> Trait couplings */}
+                  <line x1="72" y1="128" x2="46" y2="206" stroke="#C93B2B" strokeWidth="1.6" strokeDasharray="5 4" />
+                  <line x1="72" y1="128" x2="108" y2="206" stroke="#3B5B78" strokeWidth="1.8" />
+                  <line x1="170" y1="48" x2="148" y2="206" stroke="#3B5B78" strokeWidth="1.8" />
+                  <line x1="170" y1="48" x2="196" y2="206" stroke="#3B5B78" strokeWidth="1.8" />
+                  <line x1="268" y1="128" x2="246" y2="206" stroke="#C93B2B" strokeWidth="1.6" strokeDasharray="5 4" />
+                  <line x1="268" y1="128" x2="298" y2="206" stroke="#3B5B78" strokeWidth="1.8" />
+                </g>
+              )}
+
+              {/* 3 Meta-Trait Nodes */}
+              <g>
+                <circle cx="170" cy="48" r="22" fill="#0F8B8D" stroke="#FFFFFF" strokeWidth="2.5" />
+                <text x="170" y="18" textAnchor="middle" fontSize="11" fontWeight="600" fill="#18222F">
+                  Expansive Energy
+                </text>
+                <text x="170" y="52" textAnchor="middle" fontSize="9.5" fill="#FFFFFF" fontFamily="Spline Sans Mono, monospace">
+                  Plasticity
+                </text>
+              </g>
+
+              <g>
+                <circle cx="72" cy="128" r="22" fill="#1D5B9B" stroke="#FFFFFF" strokeWidth="2.5" />
+                <text x="72" y="100" textAnchor="middle" fontSize="11" fontWeight="600" fill="#18222F">
+                  Inner Grounding
+                </text>
+                <text x="72" y="132" textAnchor="middle" fontSize="9.5" fill="#FFFFFF" fontFamily="Spline Sans Mono, monospace">
+                  Stability
+                </text>
+              </g>
+
+              <g>
+                <circle cx="268" cy="128" r="22" fill="#C86D14" stroke="#FFFFFF" strokeWidth="2.5" />
+                <text x="268" y="100" textAnchor="middle" fontSize="11" fontWeight="600" fill="#18222F">
+                  Unfiltered Drive
+                </text>
+                <text x="268" y="132" textAnchor="middle" fontSize="9.5" fill="#FFFFFF" fontFamily="Spline Sans Mono, monospace">
+                  Disinhib.
+                </text>
+              </g>
+
+              {/* 6 Expanded Traits */}
+              {expandedTraits && (
+                <g>
+                  {[
+                    { x: 46, color: '#C95B3C', label: 'Sensitivity' },
+                    { x: 108, color: '#1D5B9B', label: 'Follow-Thru' },
+                    { x: 148, color: '#0F8B8D', label: 'Warmth' },
+                    { x: 196, color: '#7A5195', label: 'Curiosity' },
+                    { x: 246, color: '#4A7C59', label: 'Principles' },
+                    { x: 298, color: '#C86D14', label: 'Spontaneity' },
+                  ].map((node) => (
+                    <g key={node.label}>
+                      <circle cx={node.x} cy="206" r="12" fill={node.color} stroke="#FFFFFF" strokeWidth="2" />
+                      <text x={node.x} y="232" textAnchor="middle" fontSize="9.5" fontWeight="500" fill="#3A4656">
+                        {node.label}
+                      </text>
+                    </g>
+                  ))}
+                </g>
+              )}
+            </svg>
+          </div>
+
+          <div className="edge-legend-inline">
+            <span className="edge-legend-item">
+              <span className="legend-swatch-solid" />
+              <span>Concordant (+r)</span>
+            </span>
+            <span className="edge-legend-item">
+              <span className="legend-swatch-dashed" />
+              <span>Antagonistic (−r)</span>
+            </span>
+          </div>
+
+          {/* 3 Meta-Trait Pill Key */}
+          <div className="meta-pill-grid">
+            {model.metaTraits.map((m) => {
+              const label = getConstructLabel(m.id, m.name);
+              return (
+                <div key={m.id} className="meta-pill-item" style={{ backgroundColor: `var(--color-meta-${m.number}-soft)` }}>
+                  <div className="meta-pill-name" style={{ color: `var(--color-meta-${m.number}-ink)` }}>
+                    {label.consumerName}
+                  </div>
+                  <div className="meta-pill-badge">{label.academicBadge}</div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Contrast Demo Profiles */}
+        <div className="atlas-card sample-card">
+          <div className="section-eyebrow">Explore Contrasting 3D Towers</div>
+          <p className="sample-sub">
+            Inspect how the interactive 3-tier 3D tower reveals real trait trade-offs before taking the survey.
+          </p>
+          <div className="demo-chip-list">
+            {demoPersonas.map((demo) => (
+              <button
+                key={demo.id}
+                type="button"
+                className={`chip ${activeDemoName === demo.label ? 'is-active' : ''}`}
+                onClick={() => onSelectDemo(demo.id)}
+                title={demo.summary}
+              >
+                <Compass size={14} />
+                <span>{demo.label}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </div>
     </section>

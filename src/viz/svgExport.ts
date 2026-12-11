@@ -1,10 +1,11 @@
+import { getConstructLabel } from '../data/labels';
 import type { ProfileResult, TgaModel } from '../types/tga';
 import type { ResolvedPalette } from '../theme/palette';
 import type { TowerLayout3D } from './layout3d';
 
 /**
  * Generates a deterministic, publication-clean 2.5D stacked SVG diagram
- * matching the user's current scored TGA hierarchy and population edges.
+ * matching the user's current scored TGA hierarchy and colorblind-safe edges.
  */
 export function buildProfileSvg(
   model: TgaModel,
@@ -15,7 +16,6 @@ export function buildProfileSvg(
   const width = 1280;
   const height = 940;
 
-  // Map 3D (x, z, y) into crisp 2.5D isometric screen coordinates
   const project = (x: number, y: number, z: number): [number, number] => {
     const sx = width * 0.5 + x * 66 + z * 16;
     const sy = 640 - y * 48 + z * 24;
@@ -27,15 +27,14 @@ export function buildProfileSvg(
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}">`,
     `<rect width="${width}" height="${height}" fill="${palette.paper}"/>`,
     `<g font-family="Funnel Sans, system-ui, sans-serif">`,
-    `<text x="56" y="54" font-family="Funnel Display, system-ui, sans-serif" font-size="28" fill="${palette.ink}">TGA Personality Atlas</text>`,
+    `<text x="56" y="54" font-family="Funnel Display, system-ui, sans-serif" font-size="28" font-weight="600" fill="${palette.ink}">TraitMap · TGA Persona Atlas</text>`,
     `<text x="56" y="80" font-size="14" fill="${palette.muted}">Samo et al. (2025) · N = 149,337 norm baseline · Mode: ${profile.mode === 'full' ? 'Precision (221 items)' : 'Quick (84 items)'}</text>`
   );
 
-  // Tier bands
   const tiers: Array<{ key: 'facet' | 'trait' | 'meta'; title: string }> = [
     { key: 'facet', title: 'Level 1 · 28 Narrow Facets' },
     { key: 'trait', title: 'Level 2 · 6 Broad Traits' },
-    { key: 'meta', title: 'Level 3 · 3 Meta-Traits' },
+    { key: 'meta', title: 'Level 3 · 3 Core Forces (Meta-Traits)' },
   ];
 
   for (const tier of tiers) {
@@ -48,13 +47,13 @@ export function buildProfileSvg(
     const p3 = project(hw, y, hd);
     const p4 = project(-hw, y, hd);
     parts.push(
-      `<polygon points="${p1[0]},${p1[1]} ${p2[0]},${p2[1]} ${p3[0]},${p3[1]} ${p4[0]},${p4[1]}" fill="#ffffff" fill-opacity="0.72" stroke="${palette.rule}" stroke-width="1.5"/>`,
-      `<text x="${p4[0] + 10}" y="${p4[1] - 10}" font-size="12" font-weight="500" fill="${palette.muted}">${escapeXml(tier.title)}</text>`
+      `<polygon points="${p1[0]},${p1[1]} ${p2[0]},${p2[1]} ${p3[0]},${p3[1]} ${p4[0]},${p4[1]}" fill="#ffffff" fill-opacity="0.78" stroke="${palette.rule}" stroke-width="1.5"/>`,
+      `<text x="${p4[0] + 10}" y="${p4[1] - 10}" font-size="12" font-weight="600" fill="${palette.muted}">${escapeXml(tier.title)}</text>`
     );
   }
 
-  // Dashed vertical hierarchy edges
-  parts.push('<g stroke-dasharray="4 4" stroke-opacity="0.34" stroke-width="1.2">');
+  // Vertical hierarchy links
+  parts.push('<g stroke-dasharray="3 4" stroke-opacity="0.32" stroke-width="1.1">');
   for (const f of model.facets) {
     const fp = layout.positions[f.id];
     const tp = layout.positions[f.traitId];
@@ -73,7 +72,7 @@ export function buildProfileSvg(
   }
   parts.push('</g>');
 
-  // Within-tier edges
+  // Within-tier edges (Colorblind-Safe: Solid Slate-Blue vs. Dashed Vermilion)
   const renderEdgeGroup = (edges: typeof model.edges.facets, minWeight: number, opacity: number) => {
     for (const e of edges) {
       if (Math.abs(e.weight) < minWeight) continue;
@@ -82,61 +81,95 @@ export function buildProfileSvg(
       if (!a || !b) continue;
       const [x1, y1] = project(a.x, a.y, a.z);
       const [x2, y2] = project(b.x, b.y, b.z);
-      const color = e.weight >= 0 ? palette.edgePos : palette.edgeNeg;
-      const sw = Math.max(0.8, Math.min(4.2, Math.abs(e.weight) * 8));
+      const isNeg = e.weight < 0;
+      const color = isNeg ? palette.edgeNeg : palette.edgePos;
+      const sw = Math.max(1.0, Math.min(4.0, Math.abs(e.weight) * 8));
+      const dash = isNeg ? ' stroke-dasharray="5 4"' : '';
       parts.push(
-        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${sw.toFixed(1)}" stroke-opacity="${opacity}"/>`
+        `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${color}" stroke-width="${sw.toFixed(1)}" stroke-opacity="${opacity}"${dash}/>`
       );
     }
   };
-  renderEdgeGroup(model.edges.facets, 0.06, 0.55);
-  renderEdgeGroup(model.edges.traits, 0.03, 0.72);
-  renderEdgeGroup(model.edges.metaTraits, 0.02, 0.8);
+  renderEdgeGroup(model.edges.facets, 0.06, 0.58);
+  renderEdgeGroup(model.edges.traits, 0.03, 0.74);
+  renderEdgeGroup(model.edges.metaTraits, 0.02, 0.82);
 
-  // Nodes
+  // Facets
   for (const f of model.facets) {
     const p = layout.positions[f.id];
     const score = profile.facets[f.id];
     const [cx, cy] = project(p.x, p.y, p.z);
     const r = 6 + (score.percentile / 100) * 10;
-    const color = palette.traits[f.traitId] ?? palette.accent;
+    const color = palette.traits[f.traitId] ?? palette.edgePos;
+    const lbl = getConstructLabel(f.id, f.name);
     parts.push(
-      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" fill-opacity="0.88" stroke="#ffffff" stroke-width="1.5"/>`,
-      `<text x="${cx}" y="${cy + r + 12}" text-anchor="middle" font-size="10.5" fill="${palette.ink}">${escapeXml(f.name)} (${Math.round(score.percentile)}%)</text>`
+      `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" fill-opacity="0.9" stroke="#ffffff" stroke-width="1.5"/>`,
+      `<text x="${cx}" y="${cy + r + 12}" text-anchor="middle" font-size="10" fill="${palette.ink}">${escapeXml(lbl.shortLabel)} (${Math.round(score.percentile)}%)</text>`
     );
   }
 
+  // Traits
   for (const t of model.traits) {
     const p = layout.positions[t.id];
     const score = profile.traits[t.id];
     const [cx, cy] = project(p.x, p.y, p.z);
     const r = 10 + (score.percentile / 100) * 12;
-    const color = palette.traits[t.id] ?? palette.accent;
+    const color = palette.traits[t.id] ?? palette.edgePos;
+    const lbl = getConstructLabel(t.id, t.name);
     parts.push(
       `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" stroke="#ffffff" stroke-width="2"/>`,
-      `<text x="${cx}" y="${cy - r - 7}" text-anchor="middle" font-size="13" font-weight="500" fill="${palette.ink}">${escapeXml(t.name)} (${Math.round(score.percentile)}%)</text>`
+      `<text x="${cx}" y="${cy - r - 7}" text-anchor="middle" font-size="12.5" font-weight="600" fill="${palette.ink}">${escapeXml(lbl.consumerName)} (${Math.round(score.percentile)}%)</text>`
     );
   }
 
+  // Meta-Traits
   for (const m of model.metaTraits) {
     const p = layout.positions[m.id];
     const score = profile.metaTraits[m.id];
     const [cx, cy] = project(p.x, p.y, p.z);
     const r = 13 + (score.percentile / 100) * 13;
-    const color = palette.metaTraits[m.id] ?? palette.accent;
+    const color = palette.metaTraits[m.id] ?? palette.edgePos;
+    const lbl = getConstructLabel(m.id, m.name);
     parts.push(
       `<circle cx="${cx}" cy="${cy}" r="${r.toFixed(1)}" fill="${color}" stroke="#ffffff" stroke-width="2.5"/>`,
-      `<text x="${cx}" y="${cy - r - 9}" text-anchor="middle" font-size="15" font-weight="500" fill="${palette.ink}">${escapeXml(m.name)} (${Math.round(score.percentile)}%)</text>`
+      `<text x="${cx}" y="${cy - r - 9}" text-anchor="middle" font-size="14.5" font-weight="600" fill="${palette.ink}">${escapeXml(lbl.consumerName)} · ${escapeXml(lbl.academicName)} (${Math.round(score.percentile)}%)</text>`
     );
   }
 
-  // Footer legend
+  // Colorblind-safe footer legend
   parts.push(
-    `<text x="56" y="900" font-size="12" fill="${palette.muted}">Green lines = positive population partial correlation · Red lines = negative partial correlation · Dashed lines = TGA hierarchical loadings · Node size = your percentile</text>`,
+    `<text x="56" y="900" font-size="12" fill="${palette.muted}">Solid slate-blue = concordant (+r) · Dashed vermilion = antagonistic (−r) · Dotted vertical = TGA loadings · Non-clinical self-reflection</text>`,
     `</g></svg>`
   );
 
   return parts.join('\n');
+}
+
+/**
+ * Rasterizes an SVG string into a crisp high-DPI PNG data URL so PNG export
+ * works reliably from any tab (including Summary or 2D mode).
+ */
+export async function svgToPngDataUrl(svgString: string, width = 1280, height = 940): Promise<string> {
+  const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  try {
+    const img = new Image();
+    img.decoding = 'async';
+    await new Promise<void>((resolve, reject) => {
+      img.onload = () => resolve();
+      img.onerror = () => reject(new Error('Failed to load SVG for PNG conversion'));
+      img.src = url;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) throw new Error('Canvas 2D context unavailable');
+    ctx.drawImage(img, 0, 0, width, height);
+    return canvas.toDataURL('image/png');
+  } finally {
+    URL.revokeObjectURL(url);
+  }
 }
 
 function escapeXml(str: string): string {

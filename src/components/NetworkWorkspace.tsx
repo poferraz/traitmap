@@ -1,11 +1,12 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Download, Eye, Layers, RotateCw, Sparkles, Tag } from 'lucide-react';
-import type { ProfileResult, TgaModel } from '../types/tga';
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import { Copy, Download, Eye, RotateCw, Sparkles, Tag } from 'lucide-react';
+import { getConstructLabel } from '../data/labels';
 import { getResolvedPalette } from '../theme/palette';
 import { computeTowerLayout } from '../viz/layout3d';
-import { buildProfileSvg } from '../viz/svgExport';
-import { Tower3D, type CameraPreset, type EdgeFilterMode } from './Tower3D';
+import type { ProfileResult, TgaModel } from '../types/tga';
 import { InspectorPanel } from './InspectorPanel';
+import { NetworkMap2D } from './NetworkMap2D';
+import { Tower3D, type CameraPreset, type EdgeFilterMode, type TierFocus } from './Tower3D';
 
 interface NetworkWorkspaceProps {
   model: TgaModel;
@@ -15,8 +16,13 @@ interface NetworkWorkspaceProps {
   demoPersonas: Array<{ id: string; label: string }>;
   onSelectDemo: (demoId: string) => void;
   onUpgradeToFull: () => void;
+  onOpenSummary: () => void;
   onOpenAiTab: () => void;
   onOpenStudio: (snapshotDataUrl: string) => void;
+  onExportPng: (webglCanvas: HTMLCanvasElement | null) => void;
+  onExportSvg: () => void;
+  onCopySummary: () => void;
+  onWebglCanvasChange?: (canvas: HTMLCanvasElement | null) => void;
 }
 
 export function NetworkWorkspace({
@@ -27,12 +33,19 @@ export function NetworkWorkspace({
   demoPersonas,
   onSelectDemo,
   onUpgradeToFull,
+  onOpenSummary,
   onOpenAiTab,
   onOpenStudio,
+  onExportPng,
+  onExportSvg,
+  onCopySummary,
+  onWebglCanvasChange,
 }: NetworkWorkspaceProps) {
   const palette = useMemo(() => getResolvedPalette(), []);
   const layout = useMemo(() => computeTowerLayout(model), [model]);
 
+  const [viewMode, setViewMode] = useState<'3d' | '2d'>('3d');
+  const [tierFocus, setTierFocus] = useState<TierFocus>('all');
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [showItemLayer, setShowItemLayer] = useState<boolean>(false);
@@ -42,148 +55,180 @@ export function NetworkWorkspace({
   const [autoRotate, setAutoRotate] = useState<boolean>(false);
   const [cameraPreset, setCameraPreset] = useState<CameraPreset>('iso');
   const [presetNonce, setPresetNonce] = useState<number>(0);
+  const [webglCanvas, setWebglCanvas] = useState<HTMLCanvasElement | null>(null);
+  const [isMobile, setIsMobile] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
 
-  const webglCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(() => {
+    const onResize = () => setIsMobile(window.innerWidth < 768);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   useEffect(() => {
     const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
     if (mq.matches) setAutoRotate(false);
   }, []);
 
-  const handleCanvasReady = useCallback((canvas: HTMLCanvasElement) => {
-    webglCanvasRef.current = canvas;
-  }, []);
-
-  const capturePngDataUrl = useCallback((): string | null => {
-    const src = webglCanvasRef.current;
-    if (!src) return null;
-    // Composite WebGL frame with clean legend header onto a 2D canvas
-    const out = document.createElement('canvas');
-    out.width = src.width;
-    out.height = src.height;
-    const ctx = out.getContext('2d');
-    if (!ctx) return src.toDataURL('image/png');
-    ctx.drawImage(src, 0, 0);
-    ctx.fillStyle = palette.ink;
-    ctx.font = '500 22px "Funnel Display", sans-serif';
-    ctx.fillText('TGA Personality Atlas', 32, 42);
-    ctx.fillStyle = palette.muted;
-    ctx.font = '400 14px "Funnel Sans", sans-serif';
-    ctx.fillText(
-      `Samo et al. (2025) · N = 149,337 · ${profile.mode === 'full' ? 'Precision 221-item' : 'Quick 84-item'}`,
-      32,
-      66
-    );
-    return out.toDataURL('image/png');
-  }, [palette, profile.mode]);
-
-  const handleDownloadPng = () => {
-    const dataUrl = capturePngDataUrl();
-    if (!dataUrl) return;
-    const link = document.createElement('a');
-    link.download = 'tga-personality-tower.png';
-    link.href = dataUrl;
-    link.click();
-  };
-
-  const handleDownloadSvg = () => {
-    const svg = buildProfileSvg(model, profile, layout, palette);
-    const blob = new Blob([svg], { type: 'image/svg+xml;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.download = 'tga-personality-atlas.svg';
-    link.href = url;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleOpenNanoStudio = () => {
-    const dataUrl = capturePngDataUrl() ?? '';
-    onOpenStudio(dataUrl);
-  };
+  const handleCanvasReady = useCallback(
+    (canvas: HTMLCanvasElement) => {
+      setWebglCanvas(canvas);
+      onWebglCanvasChange?.(canvas);
+    },
+    [onWebglCanvasChange]
+  );
 
   const activeDemoLabel = activeDemoId
     ? (demoPersonas.find((d) => d.id === activeDemoId)?.label ?? null)
     : null;
 
-  return (
-    <section className="workspace-layout" aria-label="3D Taxonomic Graph Workspace">
-      <div className="canvas-stage">
-        <div className="canvas-toolbar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            <button
-              type="button"
-              className={`chip ${!showItemLayer ? 'is-active' : ''}`}
-              onClick={() => setShowItemLayer(false)}
-            >
-              <Layers size={14} />
-              <span>3-Tier Explorer (28→6→3)</span>
-            </button>
-            <button
-              type="button"
-              className={`chip ${showItemLayer ? 'is-active' : ''}`}
-              onClick={() => setShowItemLayer(true)}
-            >
-              <Eye size={14} />
-              <span>Paper-Faithful (+221 Items)</span>
-            </button>
+  // Quick-tap chips for mobile/desktop tier exploration
+  const quickTierChips = useMemo(() => {
+    if (tierFocus === 'meta') {
+      return model.metaTraits.map((m) => ({
+        id: m.id,
+        label: getConstructLabel(m.id, m.name).consumerName,
+        pct: Math.round(profile.metaTraits[m.id]?.percentile ?? 50),
+      }));
+    }
+    if (tierFocus === 'facet') {
+      return model.facets
+        .map((f) => ({
+          id: f.id,
+          label: getConstructLabel(f.id, f.name).shortLabel,
+          pct: Math.round(profile.facets[f.id]?.percentile ?? 50),
+        }))
+        .sort((a, b) => Math.abs(b.pct - 50) - Math.abs(a.pct - 50))
+        .slice(0, 12);
+    }
+    return model.traits.map((t) => ({
+      id: t.id,
+      label: getConstructLabel(t.id, t.name).shortLabel,
+      pct: Math.round(profile.traits[t.id]?.percentile ?? 50),
+    }));
+  }, [tierFocus, model, profile]);
 
-            <button
-              type="button"
-              className={`chip ${showAllFacetLabels ? 'is-active' : ''}`}
-              onClick={() => setShowAllFacetLabels((v) => !v)}
-            >
-              <Tag size={14} />
-              <span>Facet Labels</span>
-            </button>
+  const handleSelectTier = (nextTier: TierFocus) => {
+    setTierFocus(nextTier);
+    setPresetNonce((n) => n + 1);
+  };
+
+  const fallback2DElement = (
+    <NetworkMap2D
+      model={model}
+      profile={profile}
+      palette={palette}
+      selectedId={selectedId}
+      tierFocus={tierFocus}
+      edgeFilter={edgeFilter}
+      minEdgeWeight={minEdgeWeight}
+      onSelectNode={setSelectedId}
+    />
+  );
+
+  return (
+    <section className="workspace-layout" aria-label="Interactive TGA Personality Network">
+      <div className="atlas-card canvas-stage">
+        {/* Clean Single-Row Controls Header */}
+        <div className="canvas-toolbar">
+          <div className="toolbar-group">
+            {/* 3D | 2D Toggle (3D Default) */}
+            <div className="segmented-mini" role="group" aria-label="Visualization renderer">
+              <button
+                type="button"
+                className={`seg-btn ${viewMode === '3d' ? 'is-active' : ''}`}
+                onClick={() => setViewMode('3d')}
+              >
+                3D Tower
+              </button>
+              <button
+                type="button"
+                className={`seg-btn ${viewMode === '2d' ? 'is-active' : ''}`}
+                onClick={() => setViewMode('2d')}
+              >
+                2D Atlas
+              </button>
+            </div>
+
+            {/* Camera-Fly Tier Switcher */}
+            <div className="segmented-mini tier-switcher" role="group" aria-label="Focus hierarchy tier">
+              {(
+                [
+                  ['all', 'All Tiers'],
+                  ['meta', '3 Forces'],
+                  ['trait', '6 Traits'],
+                  ['facet', '28 Facets'],
+                ] as Array<[TierFocus, string]>
+              ).map(([key, text]) => (
+                <button
+                  key={key}
+                  type="button"
+                  className={`seg-btn ${tierFocus === key ? 'is-active' : ''}`}
+                  onClick={() => handleSelectTier(key)}
+                >
+                  {text}
+                </button>
+              ))}
+            </div>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
-            {(['iso', 'top', 'side'] as CameraPreset[]).map((preset) => (
-              <button
-                key={preset}
-                type="button"
-                className={`chip ${cameraPreset === preset ? 'is-active' : ''}`}
-                onClick={() => {
-                  setCameraPreset(preset);
-                  setPresetNonce((n) => n + 1);
-                }}
-              >
-                {preset === 'iso' ? 'Isometric' : preset === 'top' ? 'Top-Down' : 'Side Profile'}
-              </button>
-            ))}
-            <button
-              type="button"
-              className={`chip ${autoRotate ? 'is-active' : ''}`}
-              onClick={() => setAutoRotate((v) => !v)}
-              title="Toggle gentle rotation"
-            >
-              <RotateCw size={14} />
-              <span>Orbit</span>
-            </button>
+          <div className="toolbar-group">
+            {viewMode === '3d' && (
+              <>
+                {(['iso', 'top', 'side'] as CameraPreset[]).map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    className={`chip ${tierFocus === 'all' && cameraPreset === preset ? 'is-active' : ''}`}
+                    onClick={() => {
+                      setTierFocus('all');
+                      setCameraPreset(preset);
+                      setPresetNonce((n) => n + 1);
+                    }}
+                  >
+                    {preset === 'iso' ? 'Iso' : preset === 'top' ? 'Top' : 'Side'}
+                  </button>
+                ))}
+                <button
+                  type="button"
+                  className={`chip ${autoRotate ? 'is-active' : ''}`}
+                  onClick={() => setAutoRotate((v) => !v)}
+                  title="Toggle gentle rotation"
+                >
+                  <RotateCw size={13} />
+                  <span className="hide-mobile">Orbit</span>
+                </button>
+                <button
+                  type="button"
+                  className={`chip hide-mobile ${showItemLayer ? 'is-active' : ''}`}
+                  onClick={() => setShowItemLayer((v) => !v)}
+                >
+                  <Eye size={13} />
+                  <span>+221 Items</span>
+                </button>
+                <button
+                  type="button"
+                  className={`chip hide-mobile ${showAllFacetLabels ? 'is-active' : ''}`}
+                  onClick={() => setShowAllFacetLabels((v) => !v)}
+                >
+                  <Tag size={13} />
+                  <span>Facet Labels</span>
+                </button>
+              </>
+            )}
           </div>
         </div>
 
-        {/* Second slim filter + export bar */}
-        <div
-          style={{
-            padding: '8px var(--space-md)',
-            borderBottom: 'var(--rule-hair) solid var(--color-rule)',
-            backgroundColor: 'var(--color-paper-2)',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: '8px',
-          }}
-        >
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+        {/* Edge Filter & Demo Switcher Bar */}
+        <div className="canvas-subbar">
+          <div className="toolbar-group">
             {(
               [
-                ['all', 'All Edges'],
-                ['positive', 'Positive (Green)'],
-                ['negative', 'Negative (Red)'],
-                ['patterns', 'Synergies & Tensions'],
+                ['all', 'All Links'],
+                ['positive', 'Concordant (+)'],
+                ['negative', 'Antagonistic (−)'],
+                ['patterns', 'Tensions'],
               ] as Array<[EdgeFilterMode, string]>
             ).map(([key, label]) => (
               <button
@@ -196,7 +241,7 @@ export function NetworkWorkspace({
               </button>
             ))}
 
-            <label style={{ display: 'inline-flex', alignItems: 'center', gap: '6px', fontSize: 'var(--text-xs)', color: 'var(--color-ink-2)', marginLeft: '4px' }}>
+            <label className="threshold-control hide-mobile">
               <span>Min |r|</span>
               <input
                 type="range"
@@ -205,80 +250,111 @@ export function NetworkWorkspace({
                 step={0.01}
                 value={minEdgeWeight}
                 onChange={(e) => setMinEdgeWeight(Number(e.target.value))}
-                style={{ width: '78px' }}
               />
               <span className="tabular">{minEdgeWeight.toFixed(2)}</span>
             </label>
           </div>
 
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
+          <div className="toolbar-group">
             {activeDemoId && (
               <select
-                aria-label="Switch demo persona"
-                className="field-select"
-                style={{ width: 'auto', minHeight: '34px', padding: '0 10px' }}
+                aria-label="Switch sample persona"
+                className="field-select compact-select"
                 value={activeDemoId}
                 onChange={(e) => onSelectDemo(e.target.value)}
               >
                 {demoPersonas.map((d) => (
                   <option key={d.id} value={d.id}>
-                    Demo: {d.label}
+                    Sample: {d.label}
                   </option>
                 ))}
               </select>
             )}
-            <button type="button" className="btn btn-quiet" onClick={handleDownloadPng}>
+            <button type="button" className="btn btn-quiet hide-mobile" onClick={() => onExportPng(webglCanvas)}>
               <Download size={14} />
-              <span>3D PNG</span>
+              <span>PNG</span>
             </button>
-            <button type="button" className="btn btn-quiet" onClick={handleDownloadSvg}>
+            <button type="button" className="btn btn-quiet hide-mobile" onClick={onExportSvg}>
               <Download size={14} />
               <span>SVG</span>
             </button>
-            <button type="button" className="btn btn-primary" style={{ minHeight: '34px', padding: '0 14px' }} onClick={handleOpenNanoStudio}>
-              <Sparkles size={14} />
-              <span>Nano Banana 3 Studio</span>
+            <button type="button" className="btn btn-quiet hide-mobile" onClick={onCopySummary}>
+              <Copy size={14} />
+              <span>Copy</span>
+            </button>
+            <button
+              type="button"
+              className="chip hide-mobile"
+              onClick={() => onOpenStudio(webglCanvas?.toDataURL('image/png') ?? '')}
+            >
+              <Sparkles size={13} />
+              <span>AI Poster</span>
             </button>
           </div>
         </div>
 
+        {/* Interactive 3D Tower (Default) or 2D Atlas */}
         <div className="canvas-viewport">
-          <Tower3D
-            model={model}
-            profile={profile}
-            layout={layout}
-            palette={palette}
-            selectedId={selectedId}
-            hoveredId={hoveredId}
-            showItemLayer={showItemLayer}
-            showAllFacetLabels={showAllFacetLabels}
-            edgeFilter={edgeFilter}
-            minEdgeWeight={minEdgeWeight}
-            autoRotate={autoRotate}
-            cameraPreset={cameraPreset}
-            presetNonce={presetNonce}
-            onSelectNode={setSelectedId}
-            onHoverNode={setHoveredId}
-            onCanvasReady={handleCanvasReady}
-          />
+          {viewMode === '3d' ? (
+            <Tower3D
+              model={model}
+              profile={profile}
+              layout={layout}
+              palette={palette}
+              selectedId={selectedId}
+              hoveredId={hoveredId}
+              showItemLayer={showItemLayer}
+              showAllFacetLabels={showAllFacetLabels}
+              edgeFilter={edgeFilter}
+              minEdgeWeight={minEdgeWeight}
+              autoRotate={autoRotate}
+              cameraPreset={cameraPreset}
+              tierFocus={tierFocus}
+              presetNonce={presetNonce}
+              isMobile={isMobile}
+              onSelectNode={setSelectedId}
+              onHoverNode={setHoveredId}
+              onCanvasReady={handleCanvasReady}
+              fallback2D={fallback2DElement}
+            />
+          ) : (
+            fallback2DElement
+          )}
+          {viewMode === '3d' && (
+            <div className="canvas-orbit-hint">
+              {isMobile ? 'Drag 3D tower to orbit · Tap node or chip below' : 'Drag to orbit · Scroll to zoom · Click node'}
+            </div>
+          )}
         </div>
 
+        {/* Scrollable Quick-Tap Node Strip (Ideal for 375px thumb selection) */}
+        <div className="quick-node-strip" aria-label="Quick node selector">
+          {quickTierChips.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              className={`chip ${selectedId === item.id ? 'is-active' : ''}`}
+              onClick={() => setSelectedId(selectedId === item.id ? null : item.id)}
+            >
+              <span>{item.label}</span>
+              <span className="tabular">{item.pct}%</span>
+            </button>
+          ))}
+        </div>
+
+        {/* Colorblind-Safe Legend Footer */}
         <div className="canvas-legend-bar">
-          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-md)', flexWrap: 'wrap' }}>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <span className="legend-swatch is-pos" />
-              <span>Positive partial corr</span>
+          <div className="edge-legend-inline">
+            <span className="edge-legend-item">
+              <span className="legend-swatch-solid" />
+              <span>Concordant (+r)</span>
             </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <span className="legend-swatch is-neg" />
-              <span>Negative partial corr</span>
-            </span>
-            <span style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
-              <span className="legend-swatch is-ten" />
-              <span>Personal tension</span>
+            <span className="edge-legend-item">
+              <span className="legend-swatch-dashed" />
+              <span>Antagonistic (−r)</span>
             </span>
           </div>
-          <span>Drag to rotate, scroll to zoom, click any sphere to isolate its vertical lineage.</span>
+          <span className="muted-inline">Node size = empirical percentile (N = 149,337)</span>
         </div>
       </div>
 
@@ -290,7 +366,11 @@ export function NetworkWorkspace({
         activeDemoLabel={activeDemoLabel}
         onSelectNode={setSelectedId}
         onUpgradeToFull={onUpgradeToFull}
+        onOpenSummary={onOpenSummary}
         onOpenAiTab={onOpenAiTab}
+        onExportPng={() => onExportPng(webglCanvas)}
+        onExportSvg={onExportSvg}
+        onCopySummary={onCopySummary}
       />
     </section>
   );

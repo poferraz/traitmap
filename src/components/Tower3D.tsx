@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { Component, type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Billboard, ContactShadows, Line, OrbitControls, RoundedBox, Text } from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
+import { getConstructLabel } from '../data/labels';
 import type { ProfileResult, TgaModel } from '../types/tga';
 import type { ResolvedPalette } from '../theme/palette';
 import type { TowerLayout3D } from '../viz/layout3d';
 
 export type EdgeFilterMode = 'all' | 'positive' | 'negative' | 'patterns';
 export type CameraPreset = 'iso' | 'top' | 'side';
+export type TierFocus = 'all' | 'meta' | 'trait' | 'facet';
 
-interface Tower3DProps {
+export interface Tower3DProps {
   model: TgaModel;
   profile: ProfileResult;
   layout: TowerLayout3D;
@@ -23,28 +25,40 @@ interface Tower3DProps {
   minEdgeWeight: number;
   autoRotate: boolean;
   cameraPreset: CameraPreset;
+  tierFocus: TierFocus;
   presetNonce: number;
+  isMobile: boolean;
   onSelectNode: (id: string | null) => void;
   onHoverNode: (id: string | null) => void;
   onCanvasReady: (canvas: HTMLCanvasElement) => void;
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  iso: { pos: [15.4, 13.6, 18.8], target: [0, 4.1, 0] },
-  top: { pos: [0.01, 24.5, 0.01], target: [0, 3.6, 0] },
-  side: { pos: [0.2, 4.3, 21.8], target: [0, 4.1, 0] },
+  iso: { pos: [14.8, 12.8, 18.2], target: [0, 3.9, 0] },
+  top: { pos: [0.01, 24.0, 0.01], target: [0, 3.6, 0] },
+  side: { pos: [0.2, 4.2, 21.4], target: [0, 3.9, 0] },
+};
+
+const TIER_CAMERA_PRESETS: Record<Exclude<TierFocus, 'all'>, { pos: [number, number, number]; target: [number, number, number] }> = {
+  meta: { pos: [7.6, 11.4, 9.6], target: [0, 7.8, 0] },
+  trait: { pos: [9.8, 7.4, 12.4], target: [0, 3.9, 0] },
+  facet: { pos: [11.6, 5.2, 14.8], target: [0, 0.1, 0] },
 };
 
 function CameraRig({
   preset,
+  tierFocus,
   presetNonce,
   autoRotate,
   showItemLayer,
+  isMobile,
 }: {
   preset: CameraPreset;
+  tierFocus: TierFocus;
   presetNonce: number;
   autoRotate: boolean;
   showItemLayer: boolean;
+  isMobile: boolean;
 }) {
   const controlsRef = useRef<OrbitControlsImpl | null>(null);
   const { camera } = useThree();
@@ -59,19 +73,19 @@ function CameraRig({
   });
 
   useEffect(() => {
-    const cfg = CAMERA_PRESETS[preset];
-    const yOffset = showItemLayer ? -1.4 : 0;
-    const distBoost = showItemLayer ? 1.15 : 1.0;
+    const baseCfg = tierFocus === 'all' ? CAMERA_PRESETS[preset] : TIER_CAMERA_PRESETS[tierFocus];
+    const yOffset = showItemLayer && tierFocus === 'all' ? -1.4 : 0;
+    const distBoost = (showItemLayer && tierFocus === 'all' ? 1.15 : 1.0) * (isMobile ? 1.08 : 1.0);
     animRef.current = {
       active: true,
-      targetPos: new THREE.Vector3(cfg.pos[0] * distBoost, cfg.pos[1] + yOffset, cfg.pos[2] * distBoost),
-      targetLook: new THREE.Vector3(cfg.target[0], cfg.target[1] + yOffset, cfg.target[2]),
+      targetPos: new THREE.Vector3(baseCfg.pos[0] * distBoost, baseCfg.pos[1] + yOffset, baseCfg.pos[2] * distBoost),
+      targetLook: new THREE.Vector3(baseCfg.target[0], baseCfg.target[1] + yOffset, baseCfg.target[2]),
     };
-  }, [preset, presetNonce, showItemLayer]);
+  }, [preset, tierFocus, presetNonce, showItemLayer, isMobile]);
 
   useFrame((_, delta) => {
     if (!animRef.current.active || !controlsRef.current) return;
-    const alpha = Math.min(1, delta * 5.5);
+    const alpha = Math.min(1, delta * 6.0);
     camera.position.lerp(animRef.current.targetPos, alpha);
     controlsRef.current.target.lerp(animRef.current.targetLook, alpha);
     controlsRef.current.update();
@@ -89,7 +103,7 @@ function CameraRig({
       minDistance={5}
       maxDistance={36}
       autoRotate={autoRotate}
-      autoRotateSpeed={0.55}
+      autoRotateSpeed={0.5}
       onStart={() => {
         animRef.current.active = false;
       }}
@@ -105,6 +119,7 @@ function GlassSlab({
   tint,
   ruleColor,
   inkColor,
+  lightweight,
 }: {
   y: number;
   width: number;
@@ -113,6 +128,7 @@ function GlassSlab({
   tint: string;
   ruleColor: string;
   inkColor: string;
+  lightweight: boolean;
 }) {
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
@@ -126,23 +142,27 @@ function GlassSlab({
 
   return (
     <group>
-      <RoundedBox args={[width, 0.09, depth]} radius={0.045} smoothness={2} position={[0, y - 0.05, 0]}>
-        <meshPhysicalMaterial
-          color={tint}
-          transparent
-          opacity={0.42}
-          roughness={0.22}
-          metalness={0.04}
-          clearcoat={0.65}
-          clearcoatRoughness={0.18}
-          depthWrite={false}
-        />
+      <RoundedBox args={[width, 0.08, depth]} radius={0.04} smoothness={lightweight ? 1 : 2} position={[0, y - 0.045, 0]}>
+        {lightweight ? (
+          <meshStandardMaterial color={tint} transparent opacity={0.55} roughness={0.45} depthWrite={false} />
+        ) : (
+          <meshPhysicalMaterial
+            color={tint}
+            transparent
+            opacity={0.48}
+            roughness={0.25}
+            metalness={0.02}
+            clearcoat={0.5}
+            clearcoatRoughness={0.22}
+            depthWrite={false}
+          />
+        )}
       </RoundedBox>
-      <Line points={borderPoints} color={ruleColor} lineWidth={1.2} transparent opacity={0.85} />
+      <Line points={borderPoints} color={ruleColor} lineWidth={1.2} transparent opacity={0.9} />
       <Text
-        position={[-halfW + 0.35, y + 0.06, halfD - 0.25]}
+        position={[-halfW + 0.35, y + 0.055, halfD - 0.25]}
         rotation={[-Math.PI / 2, 0, 0]}
-        fontSize={0.28}
+        fontSize={0.27}
         color={inkColor}
         anchorX="left"
         anchorY="bottom"
@@ -184,7 +204,9 @@ function TowerScene({
   minEdgeWeight,
   autoRotate,
   cameraPreset,
+  tierFocus,
   presetNonce,
+  isMobile,
   onSelectNode,
   onHoverNode,
   onCanvasReady,
@@ -197,7 +219,6 @@ function TowerScene({
 
   const activeFocusId = hoveredId ?? selectedId;
 
-  // Build adjacency & vertical lineage sets for the focused node
   const focusContext = useMemo(() => {
     if (!activeFocusId) return null;
     const related = new Set<string>([activeFocusId]);
@@ -242,14 +263,11 @@ function TowerScene({
     return related;
   }, [activeFocusId, model, minEdgeWeight]);
 
-  // Index personal synergy/tension edge lookup
   const patternEdgeMap = useMemo(() => {
     const map = new Map<string, 'synergy' | 'tension'>();
     for (const p of profile.patterns) {
-      const k1 = `${p.sourceId}__${p.targetId}`;
-      const k2 = `${p.targetId}__${p.sourceId}`;
-      map.set(k1, p.kind);
-      map.set(k2, p.kind);
+      map.set(`${p.sourceId}__${p.targetId}`, p.kind);
+      map.set(`${p.targetId}__${p.sourceId}`, p.kind);
     }
     return map;
   }, [profile.patterns]);
@@ -264,30 +282,37 @@ function TowerScene({
     return true;
   };
 
+  const tierDimOpacity = (tier: 'meta' | 'trait' | 'facet') => {
+    if (tierFocus === 'all' || tierFocus === tier) return 1;
+    return 0.25;
+  };
+
   return (
     <>
       <color attach="background" args={[palette.paper]} />
       <ambientLight intensity={0.95} />
-      <directionalLight position={[12, 18, 10]} intensity={1.15} color="#ffffff" />
+      <directionalLight position={[12, 18, 10]} intensity={1.1} color="#ffffff" />
       <hemisphereLight args={[palette.shade, palette.paper2, 0.45]} />
 
       <CameraRig
         preset={cameraPreset}
+        tierFocus={tierFocus}
         presetNonce={presetNonce}
         autoRotate={autoRotate}
         showItemLayer={showItemLayer}
+        isMobile={isMobile}
       />
 
-      {/* Glass Slabs */}
       {showItemLayer && (
         <GlassSlab
           y={layout.tierY.item}
           width={layout.slabSize.item[0]}
           depth={layout.slabSize.item[1]}
-          label="Item Base Layer · 221 IPIP-NEO Items"
+          label="Item Base · 221 IPIP-NEO Items"
           tint={palette.paper2}
           ruleColor={palette.rule}
           inkColor={palette.muted}
+          lightweight={isMobile}
         />
       )}
       <GlassSlab
@@ -298,6 +323,7 @@ function TowerScene({
         tint="#ffffff"
         ruleColor={palette.rule}
         inkColor={palette.muted}
+        lightweight={isMobile}
       />
       <GlassSlab
         y={layout.tierY.trait}
@@ -307,33 +333,36 @@ function TowerScene({
         tint="#ffffff"
         ruleColor={palette.rule}
         inkColor={palette.muted}
+        lightweight={isMobile}
       />
       <GlassSlab
         y={layout.tierY.meta}
         width={layout.slabSize.meta[0]}
         depth={layout.slabSize.meta[1]}
-        label="Level 3 · 3 Meta-Traits"
+        label="Level 3 · 3 Core Forces"
         tint="#ffffff"
         ruleColor={palette.rule}
         inkColor={palette.muted}
+        lightweight={isMobile}
       />
 
-      <ContactShadows
-        position={[0, (showItemLayer ? layout.tierY.item : layout.tierY.facet) - 0.12, 0]}
-        opacity={0.18}
-        scale={22}
-        blur={2.4}
-        far={12}
-        color={palette.accent}
-      />
+      {!isMobile && (
+        <ContactShadows
+          position={[0, (showItemLayer ? layout.tierY.item : layout.tierY.facet) - 0.12, 0]}
+          opacity={0.14}
+          scale={22}
+          blur={2.4}
+          far={12}
+          color={palette.ink2}
+        />
+      )}
 
-      {/* Cross-Tier Dashed Vertical Links: Facets -> Traits */}
+      {/* Cross-Tier Vertical Hierarchy Links */}
       {model.facets.map((f) => {
         const fp = layout.positions[f.id];
         const tp = layout.positions[f.traitId];
         if (!fp || !tp) return null;
-        const highlighted =
-          !focusContext || (focusContext.has(f.id) && focusContext.has(f.traitId));
+        const highlighted = !focusContext || (focusContext.has(f.id) && focusContext.has(f.traitId));
         return (
           <Line
             key={`v_f_${f.id}`}
@@ -341,24 +370,22 @@ function TowerScene({
               [fp.x, fp.y + 0.08, fp.z],
               [tp.x, tp.y - 0.12, tp.z],
             ]}
-            color={highlighted && focusContext ? palette.accent : palette.muted}
+            color={highlighted && focusContext ? palette.edgePos : palette.muted}
             lineWidth={highlighted && focusContext ? 1.8 : 1.0}
             dashed
             dashSize={0.22}
             gapSize={0.16}
             transparent
-            opacity={highlighted ? (focusContext ? 0.72 : 0.26) : 0.06}
+            opacity={highlighted ? (focusContext ? 0.65 : 0.22) : 0.06}
           />
         );
       })}
 
-      {/* Cross-Tier Dashed Vertical Links: Traits -> Meta-Traits */}
       {model.traits.map((t) => {
         const tp = layout.positions[t.id];
         const mp = layout.positions[t.metaTraitId];
         if (!tp || !mp) return null;
-        const highlighted =
-          !focusContext || (focusContext.has(t.id) && focusContext.has(t.metaTraitId));
+        const highlighted = !focusContext || (focusContext.has(t.id) && focusContext.has(t.metaTraitId));
         return (
           <Line
             key={`v_t_${t.id}`}
@@ -366,25 +393,25 @@ function TowerScene({
               [tp.x, tp.y + 0.12, tp.z],
               [mp.x, mp.y - 0.14, mp.z],
             ]}
-            color={highlighted && focusContext ? palette.accent : palette.muted}
+            color={highlighted && focusContext ? palette.edgePos : palette.muted}
             lineWidth={highlighted && focusContext ? 2.1 : 1.15}
             dashed
             dashSize={0.24}
             gapSize={0.16}
             transparent
-            opacity={highlighted ? (focusContext ? 0.8 : 0.34) : 0.08}
+            opacity={highlighted ? (focusContext ? 0.72 : 0.28) : 0.08}
           />
         );
       })}
 
-      {/* Optional Item-Tier Dashed Vertical Links & Nodes (221 items) */}
+      {/* Optional Item Layer */}
       {showItemLayer &&
         model.items.map((item) => {
           const ip = layout.positions[item.id];
           const fp = layout.positions[item.facetId];
           if (!ip || !fp) return null;
           const isRel = !focusContext || focusContext.has(item.id);
-          const color = palette.traits[item.traitId] ?? palette.accent;
+          const color = palette.traits[item.traitId] ?? palette.edgePos;
           return (
             <group key={item.id}>
               {(!focusContext || focusContext.has(item.facetId)) && (
@@ -409,41 +436,14 @@ function TowerScene({
                   onSelectNode(item.facetId);
                 }}
               >
-                <sphereGeometry args={[item.isShortForm ? 0.095 : 0.068, 12, 12]} />
-                <meshStandardMaterial
-                  color={color}
-                  roughness={0.35}
-                  transparent
-                  opacity={isRel ? 0.85 : 0.15}
-                />
+                <sphereGeometry args={[item.isShortForm ? 0.095 : 0.068, 10, 10]} />
+                <meshStandardMaterial color={color} roughness={0.35} transparent opacity={isRel ? 0.85 : 0.15} />
               </mesh>
             </group>
           );
         })}
 
-      {showItemLayer &&
-        model.edges.items.map((e, idx) => {
-          if (!shouldShowEdge(e.source, e.target, e.weight, false)) return null;
-          const a = layout.positions[e.source];
-          const b = layout.positions[e.target];
-          if (!a || !b) return null;
-          const isRel = !focusContext || (focusContext.has(e.source) && focusContext.has(e.target));
-          return (
-            <Line
-              key={`ie_${idx}`}
-              points={[
-                [a.x, a.y + 0.06, a.z],
-                [b.x, b.y + 0.06, b.z],
-              ]}
-              color={e.weight >= 0 ? palette.edgePos : palette.edgeNeg}
-              lineWidth={Math.max(0.7, Math.abs(e.weight) * 4)}
-              transparent
-              opacity={isRel ? 0.34 : 0.04}
-            />
-          );
-        })}
-
-      {/* Level 1 Facet Within-Tier Edges */}
+      {/* Level 1 Facet Within-Tier Edges (Colorblind-Safe: Solid Slate-Blue vs. Dashed Vermilion) */}
       {model.edges.facets.map((e) => {
         if (!shouldShowEdge(e.source, e.target, e.weight, true)) return null;
         const a = layout.positions[e.source];
@@ -452,15 +452,13 @@ function TowerScene({
         const patternKind = patternEdgeMap.get(`${e.source}__${e.target}`);
         const isRel =
           !focusContext ||
-          (focusContext.has(e.source) && focusContext.has(e.target) && (e.source === activeFocusId || e.target === activeFocusId));
-        const baseColor =
-          patternKind === 'tension'
-            ? palette.tension
-            : e.weight >= 0
-              ? palette.edgePos
-              : palette.edgeNeg;
-        const lw = Math.max(1.0, Math.min(4.8, Math.abs(e.weight) * 12)) * (patternKind ? 1.35 : 1);
-        const pts = makeArchedPoints([a.x, a.y + 0.08, a.z], [b.x, b.y + 0.08, b.z], 0.25 + Math.abs(e.weight) * 0.55);
+          (focusContext.has(e.source) &&
+            focusContext.has(e.target) &&
+            (e.source === activeFocusId || e.target === activeFocusId));
+        const isNeg = e.weight < 0;
+        const baseColor = isNeg ? palette.edgeNeg : palette.edgePos;
+        const lw = Math.max(1.0, Math.min(4.4, Math.abs(e.weight) * 11)) * (patternKind ? 1.3 : 1);
+        const pts = makeArchedPoints([a.x, a.y + 0.08, a.z], [b.x, b.y + 0.08, b.z], 0.25 + Math.abs(e.weight) * 0.52);
 
         return (
           <Line
@@ -468,8 +466,11 @@ function TowerScene({
             points={pts}
             color={baseColor}
             lineWidth={lw}
+            dashed={isNeg}
+            dashSize={0.28}
+            gapSize={0.18}
             transparent
-            opacity={isRel ? (patternKind ? 0.92 : 0.62) : 0.08}
+            opacity={(isRel ? (patternKind ? 0.92 : 0.62) : 0.08) * tierDimOpacity('facet')}
           />
         );
       })}
@@ -480,16 +481,20 @@ function TowerScene({
         const a = layout.positions[e.source];
         const b = layout.positions[e.target];
         if (!a || !b) return null;
-        const isRel = !focusContext || (e.source === activeFocusId || e.target === activeFocusId);
-        const pts = makeArchedPoints([a.x, a.y + 0.12, a.z], [b.x, b.y + 0.12, b.z], 0.35 + Math.abs(e.weight) * 0.6);
+        const isRel = !focusContext || e.source === activeFocusId || e.target === activeFocusId;
+        const isNeg = e.weight < 0;
+        const pts = makeArchedPoints([a.x, a.y + 0.12, a.z], [b.x, b.y + 0.12, b.z], 0.35 + Math.abs(e.weight) * 0.55);
         return (
           <Line
             key={`te_${e.source}_${e.target}`}
             points={pts}
-            color={e.weight >= 0 ? palette.edgePos : palette.edgeNeg}
-            lineWidth={Math.max(1.4, Math.min(5.2, Math.abs(e.weight) * 10))}
+            color={isNeg ? palette.edgeNeg : palette.edgePos}
+            lineWidth={Math.max(1.4, Math.min(5.0, Math.abs(e.weight) * 9.5))}
+            dashed={isNeg}
+            dashSize={0.32}
+            gapSize={0.18}
             transparent
-            opacity={isRel ? 0.78 : 0.12}
+            opacity={(isRel ? 0.78 : 0.12) * tierDimOpacity('trait')}
           />
         );
       })}
@@ -501,16 +506,20 @@ function TowerScene({
         const a = layout.positions[e.source];
         const b = layout.positions[e.target];
         if (!a || !b) return null;
-        const isRel = !focusContext || (e.source === activeFocusId || e.target === activeFocusId);
+        const isRel = !focusContext || e.source === activeFocusId || e.target === activeFocusId;
+        const isNeg = e.weight < 0;
         const pts = makeArchedPoints([a.x, a.y + 0.14, a.z], [b.x, b.y + 0.14, b.z], 0.42);
         return (
           <Line
             key={`me_${e.source}_${e.target}`}
             points={pts}
-            color={e.weight >= 0 ? palette.edgePos : palette.edgeNeg}
-            lineWidth={Math.max(1.8, Math.abs(e.weight) * 8)}
+            color={isNeg ? palette.edgeNeg : palette.edgePos}
+            lineWidth={Math.max(1.8, Math.abs(e.weight) * 7.5)}
+            dashed={isNeg}
+            dashSize={0.35}
+            gapSize={0.2}
             transparent
-            opacity={isRel ? 0.85 : 0.18}
+            opacity={(isRel ? 0.85 : 0.18) * tierDimOpacity('meta')}
           />
         );
       })}
@@ -521,14 +530,21 @@ function TowerScene({
         const score = profile.facets[f.id];
         const pct = score?.percentile ?? 50;
         const radius = 0.16 + (pct / 100) * 0.22;
-        const color = palette.traits[f.traitId] ?? palette.accent;
+        const color = palette.traits[f.traitId] ?? palette.edgePos;
         const isSelected = selectedId === f.id;
         const isHovered = hoveredId === f.id;
         const isRelated = !focusContext || focusContext.has(f.id);
-        const showLabel = showAllFacetLabels || isSelected || isHovered || (focusContext !== null && isRelated);
+        const label = getConstructLabel(f.id, f.name);
+        const showLabel =
+          showAllFacetLabels ||
+          isSelected ||
+          isHovered ||
+          (tierFocus === 'facet' && !isMobile) ||
+          (focusContext !== null && isRelated);
 
         return (
           <group key={f.id} position={[p.x, p.y + radius + 0.04, p.z]}>
+            {/* Enlarged invisible hit-sphere for easy mobile thumb tapping */}
             <mesh
               onClick={(e) => {
                 e.stopPropagation();
@@ -544,7 +560,11 @@ function TowerScene({
                 onHoverNode(null);
               }}
             >
-              <sphereGeometry args={[radius, 24, 24]} />
+              <sphereGeometry args={[radius * (isMobile ? 1.85 : 1.35), 12, 12]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+            <mesh>
+              <sphereGeometry args={[radius, isMobile ? 18 : 24, isMobile ? 18 : 24]} />
               <meshStandardMaterial
                 color={color}
                 roughness={0.28}
@@ -552,12 +572,12 @@ function TowerScene({
                 emissive={isSelected || isHovered ? color : '#000000'}
                 emissiveIntensity={isSelected || isHovered ? 0.35 : 0}
                 transparent
-                opacity={isRelated ? 0.95 : 0.22}
+                opacity={(isRelated ? 0.96 : 0.2) * tierDimOpacity('facet')}
               />
             </mesh>
             {isSelected && (
               <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -radius + 0.02, 0]}>
-                <ringGeometry args={[radius + 0.08, radius + 0.16, 32]} />
+                <ringGeometry args={[radius + 0.08, radius + 0.16, 28]} />
                 <meshBasicMaterial color={palette.ink} />
               </mesh>
             )}
@@ -571,7 +591,7 @@ function TowerScene({
                   outlineWidth={0.025}
                   outlineColor={palette.paper}
                 >
-                  {`${f.name} (${Math.round(pct)}%)`}
+                  {`${label.shortLabel} (${Math.round(pct)}%)`}
                 </Text>
               </Billboard>
             )}
@@ -585,10 +605,11 @@ function TowerScene({
         const score = profile.traits[t.id];
         const pct = score?.percentile ?? 50;
         const radius = 0.26 + (pct / 100) * 0.26;
-        const color = palette.traits[t.id] ?? palette.accent;
+        const color = palette.traits[t.id] ?? palette.edgePos;
         const isSelected = selectedId === t.id;
         const isHovered = hoveredId === t.id;
         const isRelated = !focusContext || focusContext.has(t.id);
+        const label = getConstructLabel(t.id, t.name);
 
         return (
           <group key={t.id} position={[p.x, p.y + radius + 0.05, p.z]}>
@@ -607,7 +628,11 @@ function TowerScene({
                 onHoverNode(null);
               }}
             >
-              <sphereGeometry args={[radius, 28, 28]} />
+              <sphereGeometry args={[radius * (isMobile ? 1.7 : 1.3), 14, 14]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+            <mesh>
+              <sphereGeometry args={[radius, isMobile ? 20 : 28, isMobile ? 20 : 28]} />
               <meshStandardMaterial
                 color={color}
                 roughness={0.22}
@@ -615,19 +640,25 @@ function TowerScene({
                 emissive={isSelected || isHovered ? color : '#000000'}
                 emissiveIntensity={isSelected || isHovered ? 0.35 : 0}
                 transparent
-                opacity={isRelated ? 0.98 : 0.24}
+                opacity={(isRelated ? 0.98 : 0.24) * tierDimOpacity('trait')}
               />
             </mesh>
+            {isSelected && (
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -radius + 0.02, 0]}>
+                <ringGeometry args={[radius + 0.09, radius + 0.18, 28]} />
+                <meshBasicMaterial color={palette.ink} />
+              </mesh>
+            )}
             <Billboard position={[0, radius + 0.28, 0]}>
               <Text
-                fontSize={0.32}
+                fontSize={isMobile ? 0.29 : 0.31}
                 color={palette.ink}
                 anchorX="center"
                 anchorY="bottom"
                 outlineWidth={0.03}
                 outlineColor={palette.paper}
               >
-                {`${t.name} (${Math.round(pct)}%)`}
+                {`${label.shortLabel} (${Math.round(pct)}%)`}
               </Text>
             </Billboard>
           </group>
@@ -640,10 +671,11 @@ function TowerScene({
         const score = profile.metaTraits[m.id];
         const pct = score?.percentile ?? 50;
         const radius = 0.34 + (pct / 100) * 0.28;
-        const color = palette.metaTraits[m.id] ?? palette.accent;
+        const color = palette.metaTraits[m.id] ?? palette.edgePos;
         const isSelected = selectedId === m.id;
         const isHovered = hoveredId === m.id;
         const isRelated = !focusContext || focusContext.has(m.id);
+        const label = getConstructLabel(m.id, m.name);
 
         return (
           <group key={m.id} position={[p.x, p.y + radius + 0.06, p.z]}>
@@ -662,6 +694,10 @@ function TowerScene({
                 onHoverNode(null);
               }}
             >
+              <sphereGeometry args={[radius * (isMobile ? 1.65 : 1.3), 14, 14]} />
+              <meshBasicMaterial transparent opacity={0} depthWrite={false} />
+            </mesh>
+            <mesh>
               <octahedronGeometry args={[radius, 2]} />
               <meshStandardMaterial
                 color={color}
@@ -670,19 +706,25 @@ function TowerScene({
                 emissive={isSelected || isHovered ? color : '#000000'}
                 emissiveIntensity={isSelected || isHovered ? 0.35 : 0}
                 transparent
-                opacity={isRelated ? 1 : 0.28}
+                opacity={(isRelated ? 1 : 0.28) * tierDimOpacity('meta')}
               />
             </mesh>
+            {isSelected && (
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -radius + 0.02, 0]}>
+                <ringGeometry args={[radius + 0.1, radius + 0.2, 28]} />
+                <meshBasicMaterial color={palette.ink} />
+              </mesh>
+            )}
             <Billboard position={[0, radius + 0.32, 0]}>
               <Text
-                fontSize={0.38}
+                fontSize={isMobile ? 0.34 : 0.36}
                 color={palette.ink}
                 anchorX="center"
                 anchorY="bottom"
                 outlineWidth={0.035}
                 outlineColor={palette.paper}
               >
-                {`${m.name} (${Math.round(pct)}%)`}
+                {`${label.consumerName} (${Math.round(pct)}%)`}
               </Text>
             </Billboard>
           </group>
@@ -692,15 +734,30 @@ function TowerScene({
   );
 }
 
-export function Tower3D(props: Tower3DProps) {
+class WebGLErrorBoundary extends Component<{ fallback: ReactNode; children: ReactNode }, { hasError: boolean }> {
+  state = { hasError: false };
+  static getDerivedStateFromError() {
+    return { hasError: true };
+  }
+  render() {
+    if (this.state.hasError) return this.props.fallback;
+    return this.props.children;
+  }
+}
+
+export function Tower3D(props: Tower3DProps & { fallback2D?: ReactNode }) {
+  const { fallback2D, ...sceneProps } = props;
   return (
-    <Canvas
-      gl={{ antialias: true, preserveDrawingBuffer: true }}
-      camera={{ position: CAMERA_PRESETS.iso.pos, fov: 42, near: 0.1, far: 120 }}
-      onPointerMissed={() => props.onSelectNode(null)}
-      style={{ width: '100%', height: '100%' }}
-    >
-      <TowerScene {...props} />
-    </Canvas>
+    <WebGLErrorBoundary fallback={fallback2D ?? null}>
+      <Canvas
+        dpr={sceneProps.isMobile ? [1, 1.5] : [1, 2]}
+        gl={{ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
+        camera={{ position: CAMERA_PRESETS.iso.pos, fov: 42, near: 0.1, far: 120 }}
+        onPointerMissed={() => sceneProps.onSelectNode(null)}
+        style={{ width: '100%', height: '100%', touchAction: 'none' }}
+      >
+        <TowerScene {...sceneProps} />
+      </Canvas>
+    </WebGLErrorBoundary>
   );
 }

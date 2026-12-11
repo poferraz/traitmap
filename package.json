@@ -1,7 +1,14 @@
 {
-  "name": "tga-persona-atlas",
-  "private": true,
-  "version": "0.1.0",
+  "name": "traitmap",
+  "private": false,
+  "version": "1.0.0",
+  "description": "Interactive 3D personality network built on Vanderbilt's 2025 Taxonomic Graph Analysis (TGA) — 28 facets, 6 traits, 3 core forces, 100% local in your browser.",
+  "homepage": "https://poferraz.github.io/traitmap/",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/poferraz/traitmap.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "vite",
