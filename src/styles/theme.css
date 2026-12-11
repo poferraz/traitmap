@@ -1,0 +1,133 @@
+:root {
+  color-scheme: light;
+
+  /* Spacing & Type Scale */
+  --space-3xs: 2px;
+  --space-2xs: 4px;
+  --space-xs: 8px;
+  --space-sm: 12px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 32px;
+  --space-2xl: 48px;
+  --space-3xl: 72px;
+
+  --text-xs: 0.75rem;
+  --text-sm: 0.875rem;
+  --text-md: 1rem;
+  --text-lg: 1.125rem;
+  --text-xl: 1.25rem;
+  --text-2xl: 1.5rem;
+  --text-3xl: 1.875rem;
+  --text-display-s: 1.5rem;
+  --text-display: 1.875rem;
+  --text-section: 1.25rem;
+  --text-title: 1.0625rem;
+  --text-lead: 1rem;
+
+  /* Motion (Stitch Design DNA) */
+  --ease-out: cubic-bezier(0.2, 0, 0, 1);
+  --ease-in: cubic-bezier(0.3, 0, 1, 1);
+  --ease-in-out: ease-in-out;
+  --dur-micro: 120ms;
+  --dur-short: 200ms;
+  --dur-long: 240ms;
+
+  /* Surfaces & Ink (Sunlit Paper + Archival Specimen Cards) */
+  --color-paper: #FAF9F5;
+  --color-card: #FFFFFF;
+  --color-paper-2: #F2F0E9;
+  --color-paper-3: #E9E6DF;
+  --color-light: #FFFFFF;
+
+  --color-ink: #18222F;
+  --color-ink-2: #3A4656;
+  --color-muted: #555F6E;
+  --color-rule: #DDDAD2;
+  --color-rule-2: #E9E6DF;
+
+  /* Exclusive Primary CTA Accent (NEVER used in data visualization) */
+  --color-accent: #254EDB;
+  --color-accent-hi: #1D3FB5;
+  --color-accent-ink: #FFFFFF;
+  --color-accent-soft: #DDE1FF;
+  --color-accent-on-soft: #001355;
+  --color-focus: #254EDB;
+
+  --color-error: #BA1A1A;
+  --color-success: #0F8B8D;
+  --color-shade: #EBF1FF;
+  --color-shade-2: #D4DEEE;
+
+  /* Layout & Radii */
+  --container: 1440px;
+  --gutter: 16px;
+  --gap-columns: 24px;
+  --radius-card: 16px;
+  --radius-inner: 12px;
+  --radius-pill: 999px;
+  --rule-hair: 1px;
+
+  /* Typography */
+  --font-display: "Funnel Display", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Funnel Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Spline Sans Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  --tracking-display: -0.02em;
+  --display-weight: 600;
+
+  /* Elevation */
+  --edge-light: inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  --shadow-card: 0 2px 10px -4px rgba(24, 34, 47, 0.08), 0 1px 2px rgba(24, 34, 47, 0.04);
+  --shadow-cast: 0 12px 32px -12px rgba(24, 34, 47, 0.14);
+
+  /* Z-index */
+  --z-base: 1;
+  --z-raised: 10;
+  --z-dropdown: 100;
+  --z-sticky: 200;
+  --z-sticky-nav: 300;
+  --z-modal: 400;
+  --z-toast: 500;
+  --z-tooltip: 600;
+
+  /* 3 Level-3 Meta-Traits (Data Visualization Palette - Strictly Separate) */
+  --color-meta-1: #1D5B9B;
+  --color-meta-1-soft: #EBF1FF;
+  --color-meta-1-ink: #00315D;
+
+  --color-meta-2: #0F8B8D;
+  --color-meta-2-soft: #E6F6F6;
+  --color-meta-2-ink: #003738;
+
+  --color-meta-3: #C86D14;
+  --color-meta-3-soft: #FFEDE3;
+  --color-meta-3-ink: #4E2600;
+
+  /* 6 Level-2 Trait Communities (Okabe-Ito Grounded Categoricals) */
+  --color-trait-1: #C95B3C; /* Emotional Sensitivity (Neuroticism) */
+  --color-trait-2: #0F8B8D; /* Social Warmth (Sociability) */
+  --color-trait-3: #1D5B9B; /* Structured Follow-Through (Conscientiousness) */
+  --color-trait-4: #4A7C59; /* Principled Steadiness (Integrity) */
+  --color-trait-5: #7A5195; /* Curiosity & Exploration (Openness) */
+  --color-trait-6: #C86D14; /* Spontaneity & Pace (Impulsivity) */
+
+  /* Colorblind-Safe Graph Edge Semantics (Dual-Encoded with Solid vs. Dashed) */
+  --color-edge-pos: #3B5B78; /* Concordant (+) — solid slate-blue */
+  --color-edge-neg: #C93B2B; /* Antagonistic (-) — dashed vermilion */
+  --color-synergy: #3B5B78;
+  --color-tension: #C93B2B;
+}
+
+@media (min-width: 768px) {
+  :root {
+    --gutter: 28px;
+    --text-display: 2.25rem;
+    --text-section: 1.5rem;
+  }
+}
+
+@media (min-width: 1120px) {
+  :root {
+    --gutter: 40px;
+  }
+}

@@ -1,5 +1,5 @@
 /**
- * Resolves CSS custom properties from tokens.css into sRGB hex strings
+ * Resolves CSS custom properties from theme.css into sRGB hex strings
  * for Three.js WebGL materials and SVG/PNG exports.
  */
 
