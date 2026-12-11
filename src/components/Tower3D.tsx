@@ -1,6 +1,15 @@
 import { Component, type ReactNode, useEffect, useMemo, useRef } from 'react';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
-import { Billboard, ContactShadows, Line, OrbitControls, RoundedBox, Text } from '@react-three/drei';
+import {
+  Billboard,
+  ContactShadows,
+  Environment,
+  Lightformer,
+  Line,
+  OrbitControls,
+  RoundedBox,
+  Text,
+} from '@react-three/drei';
 import * as THREE from 'three';
 import type { OrbitControls as OrbitControlsImpl } from 'three-stdlib';
 import { getConstructLabel } from '../data/labels';
@@ -34,9 +43,9 @@ export interface Tower3DProps {
 }
 
 const CAMERA_PRESETS: Record<CameraPreset, { pos: [number, number, number]; target: [number, number, number] }> = {
-  iso: { pos: [14.8, 12.8, 18.2], target: [0, 3.9, 0] },
-  top: { pos: [0.01, 24.0, 0.01], target: [0, 3.6, 0] },
-  side: { pos: [0.2, 4.2, 21.4], target: [0, 3.9, 0] },
+  iso: { pos: [16.2, 12.4, 19.8], target: [0, 3.4, 0] },
+  top: { pos: [0.01, 24.5, 0.01], target: [0, 3.5, 0] },
+  side: { pos: [0.2, 4.0, 22.0], target: [0, 3.6, 0] },
 };
 
 const TIER_CAMERA_PRESETS: Record<Exclude<TierFocus, 'all'>, { pos: [number, number, number]; target: [number, number, number] }> = {
@@ -44,6 +53,86 @@ const TIER_CAMERA_PRESETS: Record<Exclude<TierFocus, 'all'>, { pos: [number, num
   trait: { pos: [9.8, 7.4, 12.4], target: [0, 3.9, 0] },
   facet: { pos: [11.6, 5.2, 14.8], target: [0, 0.1, 0] },
 };
+
+/** Generates a shared soft radial contact-shadow texture so spheres sit visibly on the glass slabs. */
+function createContactShadowTexture(): THREE.CanvasTexture {
+  const size = 64;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  const grad = ctx.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
+  grad.addColorStop(0, 'rgba(24, 34, 47, 0.42)');
+  grad.addColorStop(0.45, 'rgba(24, 34, 47, 0.18)');
+  grad.addColorStop(1, 'rgba(24, 34, 47, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+/** Generates a crisp repeating vermilion & warm-ivory ring texture for Antagonistic (-r) 3D cables. */
+function createStripedCableTexture(vermilionHex: string): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 8;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = vermilionHex;
+  ctx.fillRect(0, 0, 34, 8);
+  ctx.fillStyle = '#F7F5EE';
+  ctx.fillRect(34, 0, 30, 8);
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function StudioLighting({ isMobile }: { isMobile: boolean }) {
+  return (
+    <Environment resolution={isMobile ? 128 : 256} frames={1}>
+      {/* Overhead main studio softbox */}
+      <Lightformer
+        form="rect"
+        intensity={2.6}
+        color="#FFFFFF"
+        position={[0, 12, 2]}
+        rotation={[Math.PI / 2, 0, 0]}
+        scale={[16, 12, 1]}
+      />
+      {/* Left warm key softbox */}
+      <Lightformer
+        form="rect"
+        intensity={1.7}
+        color="#FFF9EF"
+        position={[-11, 6, 8]}
+        rotation={[0, Math.PI / 3, 0]}
+        scale={[8, 6, 1]}
+      />
+      {/* Right cool fill strip for crisp billiard-ball edge reflections */}
+      <Lightformer
+        form="rect"
+        intensity={1.35}
+        color="#F0F5FA"
+        position={[11, 5, -6]}
+        rotation={[0, -Math.PI * 0.75, 0]}
+        scale={[9, 5, 1]}
+      />
+      {/* Subtle overhead rim accent */}
+      <Lightformer
+        form="ring"
+        intensity={0.9}
+        color="#FFFFFF"
+        position={[0, 10, -10]}
+        rotation={[Math.PI / 4, 0, 0]}
+        scale={[8, 8, 1]}
+      />
+    </Environment>
+  );
+}
 
 function CameraRig({
   preset,
@@ -116,8 +205,6 @@ function GlassSlab({
   width,
   depth,
   label,
-  tint,
-  ruleColor,
   inkColor,
   lightweight,
 }: {
@@ -125,44 +212,77 @@ function GlassSlab({
   width: number;
   depth: number;
   label: string;
-  tint: string;
-  ruleColor: string;
   inkColor: string;
   lightweight: boolean;
 }) {
+  const slabThickness = 0.085;
   const halfW = width * 0.5;
   const halfD = depth * 0.5;
-  const borderPoints: [number, number, number][] = [
-    [-halfW, y + 0.02, -halfD],
-    [halfW, y + 0.02, -halfD],
-    [halfW, y + 0.02, halfD],
-    [-halfW, y + 0.02, halfD],
-    [-halfW, y + 0.02, -halfD],
+  const topBorder: [number, number, number][] = [
+    [-halfW, y + 0.002, -halfD],
+    [halfW, y + 0.002, -halfD],
+    [halfW, y + 0.002, halfD],
+    [-halfW, y + 0.002, halfD],
+    [-halfW, y + 0.002, -halfD],
+  ];
+  const bottomBorder: [number, number, number][] = [
+    [-halfW, y - slabThickness, -halfD],
+    [halfW, y - slabThickness, -halfD],
+    [halfW, y - slabThickness, halfD],
+    [-halfW, y - slabThickness, halfD],
+    [-halfW, y - slabThickness, -halfD],
+  ];
+  const cornerInset = 0.34;
+  const corners: [number, number][] = [
+    [-halfW + cornerInset, -halfD + cornerInset],
+    [halfW - cornerInset, -halfD + cornerInset],
+    [halfW - cornerInset, halfD - cornerInset],
+    [-halfW + cornerInset, halfD - cornerInset],
   ];
 
   return (
     <group>
-      <RoundedBox args={[width, 0.08, depth]} radius={0.04} smoothness={lightweight ? 1 : 2} position={[0, y - 0.045, 0]}>
-        {lightweight ? (
-          <meshStandardMaterial color={tint} transparent opacity={0.55} roughness={0.45} depthWrite={false} />
-        ) : (
-          <meshPhysicalMaterial
-            color={tint}
-            transparent
-            opacity={0.48}
-            roughness={0.25}
-            metalness={0.02}
-            clearcoat={0.5}
-            clearcoatRoughness={0.22}
-            depthWrite={false}
-          />
-        )}
+      {/* Top surface sits exactly at y so resting spheres align flush */}
+      <RoundedBox
+        args={[width, slabThickness, depth]}
+        radius={0.035}
+        smoothness={lightweight ? 1 : 2}
+        position={[0, y - slabThickness * 0.5, 0]}
+      >
+        <meshPhysicalMaterial
+          color="#edf4f2"
+          transparent
+          opacity={lightweight ? 0.36 : 0.28}
+          roughness={0.08}
+          metalness={0.02}
+          clearcoat={1.0}
+          clearcoatRoughness={0.05}
+          envMapIntensity={1.15}
+          depthWrite={false}
+        />
       </RoundedBox>
-      <Line points={borderPoints} color={ruleColor} lineWidth={1.2} transparent opacity={0.9} />
+      {/* Float-glass beveled edge rim */}
+      <Line points={topBorder} color="#84a49e" lineWidth={1.15} transparent opacity={0.85} />
+      <Line points={bottomBorder} color="#70918b" lineWidth={0.95} transparent opacity={0.65} />
+
+      {/* 4 subtle corner acrylic standoffs */}
+      {corners.map(([cx, cz], idx) => (
+        <mesh key={idx} position={[cx, y - slabThickness - 0.055, cz]}>
+          <cylinderGeometry args={[0.1, 0.1, 0.11, 14]} />
+          <meshPhysicalMaterial
+            color="#d8e3e1"
+            roughness={0.18}
+            clearcoat={0.8}
+            transparent
+            opacity={0.72}
+          />
+        </mesh>
+      ))}
+
       <Text
-        position={[-halfW + 0.35, y + 0.055, halfD - 0.25]}
+        position={[-halfW + 0.35, y + 0.015, halfD - 0.24]}
         rotation={[-Math.PI / 2, 0, 0]}
-        fontSize={0.27}
+        fontSize={0.25}
         color={inkColor}
         anchorX="left"
         anchorY="bottom"
@@ -173,22 +293,130 @@ function GlassSlab({
   );
 }
 
-function makeArchedPoints(
-  a: [number, number, number],
-  b: [number, number, number],
-  archHeight: number
-): [number, number, number][] {
-  const mid: [number, number, number] = [
-    (a[0] + b[0]) * 0.5,
-    (a[1] + b[1]) * 0.5 + archHeight,
-    (a[2] + b[2]) * 0.5,
-  ];
-  const curve = new THREE.QuadraticBezierCurve3(
-    new THREE.Vector3(...a),
-    new THREE.Vector3(...mid),
-    new THREE.Vector3(...b)
+/** Smooth 3D cylindrical cable with solid slate-blue (+r) or striped vermilion-ivory (-r) material. */
+function CableTube({
+  start,
+  end,
+  archHeight,
+  radius,
+  isNegative,
+  color,
+  stripedTexture,
+  opacity,
+  tubularSegments,
+  radialSegments,
+}: {
+  start: [number, number, number];
+  end: [number, number, number];
+  archHeight: number;
+  radius: number;
+  isNegative: boolean;
+  color: string;
+  stripedTexture: THREE.CanvasTexture;
+  opacity: number;
+  tubularSegments: number;
+  radialSegments: number;
+}) {
+  const geometry = useMemo(() => {
+    const p0 = new THREE.Vector3(...start);
+    const p2 = new THREE.Vector3(...end);
+    const mid = new THREE.Vector3(
+      (p0.x + p2.x) * 0.5,
+      (p0.y + p2.y) * 0.5 + archHeight,
+      (p0.z + p2.z) * 0.5
+    );
+    const curve = new THREE.QuadraticBezierCurve3(p0, mid, p2);
+    const geom = new THREE.TubeGeometry(curve, tubularSegments, radius, radialSegments, false);
+    if (isNegative) {
+      const length = curve.getLength();
+      const repeats = Math.max(4, Math.round(length * 2.5));
+      const uv = geom.attributes.uv;
+      for (let i = 0; i < uv.count; i++) {
+        uv.setX(i, uv.getX(i) * repeats);
+      }
+      uv.needsUpdate = true;
+    }
+    return geom;
+  }, [
+    start[0],
+    start[1],
+    start[2],
+    end[0],
+    end[1],
+    end[2],
+    archHeight,
+    radius,
+    isNegative,
+    tubularSegments,
+    radialSegments,
+  ]);
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+    };
+  }, [geometry]);
+
+  return (
+    <mesh geometry={geometry}>
+      <meshPhysicalMaterial
+        color={isNegative ? '#ffffff' : color}
+        map={isNegative ? stripedTexture : null}
+        roughness={0.2}
+        metalness={0.04}
+        clearcoat={0.9}
+        clearcoatRoughness={0.1}
+        envMapIntensity={1.15}
+        transparent={opacity < 0.99}
+        opacity={opacity}
+      />
+    </mesh>
   );
-  return curve.getPoints(14).map((p) => [p.x, p.y, p.z] as [number, number, number]);
+}
+
+/** Graceful S-curved slender 3D rod linking parent/child nodes across glass tiers. */
+function HierarchyRod({
+  start,
+  end,
+  radius,
+  color,
+  opacity,
+  tubularSegments,
+}: {
+  start: [number, number, number];
+  end: [number, number, number];
+  radius: number;
+  color: string;
+  opacity: number;
+  tubularSegments: number;
+}) {
+  const geometry = useMemo(() => {
+    const p0 = new THREE.Vector3(...start);
+    const p3 = new THREE.Vector3(...end);
+    const dy = p3.y - p0.y;
+    const p1 = new THREE.Vector3(p0.x, p0.y + dy * 0.42, p0.z);
+    const p2 = new THREE.Vector3(p3.x, p3.y - dy * 0.42, p3.z);
+    const curve = new THREE.CubicBezierCurve3(p0, p1, p2, p3);
+    return new THREE.TubeGeometry(curve, tubularSegments, radius, 6, false);
+  }, [start[0], start[1], start[2], end[0], end[1], end[2], radius, tubularSegments]);
+
+  useEffect(() => {
+    return () => {
+      geometry.dispose();
+    };
+  }, [geometry]);
+
+  return (
+    <mesh geometry={geometry}>
+      <meshStandardMaterial
+        color={color}
+        roughness={0.28}
+        metalness={0.08}
+        transparent
+        opacity={opacity}
+      />
+    </mesh>
+  );
 }
 
 function TowerScene({
@@ -216,6 +444,21 @@ function TowerScene({
   useEffect(() => {
     onCanvasReady(gl.domElement);
   }, [gl, onCanvasReady]);
+
+  const shadowTexture = useMemo(() => createContactShadowTexture(), []);
+  const stripedTexture = useMemo(() => createStripedCableTexture(palette.edgeNeg), [palette.edgeNeg]);
+
+  useEffect(() => {
+    return () => {
+      shadowTexture.dispose();
+    };
+  }, [shadowTexture]);
+
+  useEffect(() => {
+    return () => {
+      stripedTexture.dispose();
+    };
+  }, [stripedTexture]);
 
   const activeFocusId = hoveredId ?? selectedId;
 
@@ -287,12 +530,20 @@ function TowerScene({
     return 0.25;
   };
 
+  const getFacetRadius = (id: string) => 0.17 + ((profile.facets[id]?.percentile ?? 50) / 100) * 0.21;
+  const getTraitRadius = (id: string) => 0.27 + ((profile.traits[id]?.percentile ?? 50) / 100) * 0.24;
+  const getMetaRadius = (id: string) => 0.35 + ((profile.metaTraits[id]?.percentile ?? 50) / 100) * 0.25;
+
+  const tubularSegs = isMobile ? 14 : 20;
+  const radialSegs = isMobile ? 7 : 10;
+
   return (
     <>
       <color attach="background" args={[palette.paper]} />
-      <ambientLight intensity={0.95} />
-      <directionalLight position={[12, 18, 10]} intensity={1.1} color="#ffffff" />
-      <hemisphereLight args={[palette.shade, palette.paper2, 0.45]} />
+      <StudioLighting isMobile={isMobile} />
+      <ambientLight intensity={0.42} />
+      <directionalLight position={[10, 18, 9]} intensity={0.85} color="#ffffff" />
+      <directionalLight position={[-10, 8, -8]} intensity={0.35} color="#eef3f8" />
 
       <CameraRig
         preset={cameraPreset}
@@ -303,14 +554,13 @@ function TowerScene({
         isMobile={isMobile}
       />
 
+      {/* Architectural Float-Glass Slabs (top surface sits at layout.tierY.*) */}
       {showItemLayer && (
         <GlassSlab
           y={layout.tierY.item}
           width={layout.slabSize.item[0]}
           depth={layout.slabSize.item[1]}
           label="Item Base · 221 IPIP-NEO Items"
-          tint={palette.paper2}
-          ruleColor={palette.rule}
           inkColor={palette.muted}
           lightweight={isMobile}
         />
@@ -320,8 +570,6 @@ function TowerScene({
         width={layout.slabSize.facet[0]}
         depth={layout.slabSize.facet[1]}
         label="Level 1 · 28 Narrow Facets"
-        tint="#ffffff"
-        ruleColor={palette.rule}
         inkColor={palette.muted}
         lightweight={isMobile}
       />
@@ -330,8 +578,6 @@ function TowerScene({
         width={layout.slabSize.trait[0]}
         depth={layout.slabSize.trait[1]}
         label="Level 2 · 6 Broad Traits"
-        tint="#ffffff"
-        ruleColor={palette.rule}
         inkColor={palette.muted}
         lightweight={isMobile}
       />
@@ -340,66 +586,55 @@ function TowerScene({
         width={layout.slabSize.meta[0]}
         depth={layout.slabSize.meta[1]}
         label="Level 3 · 3 Core Forces"
-        tint="#ffffff"
-        ruleColor={palette.rule}
         inkColor={palette.muted}
         lightweight={isMobile}
       />
 
       {!isMobile && (
         <ContactShadows
-          position={[0, (showItemLayer ? layout.tierY.item : layout.tierY.facet) - 0.12, 0]}
+          position={[0, (showItemLayer ? layout.tierY.item : layout.tierY.facet) - 0.35, 0]}
           opacity={0.14}
           scale={22}
-          blur={2.4}
+          blur={2.8}
           far={12}
           color={palette.ink2}
         />
       )}
 
-      {/* Cross-Tier Vertical Hierarchy Links */}
+      {/* Cross-Tier Vertical Curved Rods: Facets -> Traits */}
       {model.facets.map((f) => {
         const fp = layout.positions[f.id];
         const tp = layout.positions[f.traitId];
         if (!fp || !tp) return null;
         const highlighted = !focusContext || (focusContext.has(f.id) && focusContext.has(f.traitId));
         return (
-          <Line
+          <HierarchyRod
             key={`v_f_${f.id}`}
-            points={[
-              [fp.x, fp.y + 0.08, fp.z],
-              [tp.x, tp.y - 0.12, tp.z],
-            ]}
-            color={highlighted && focusContext ? palette.edgePos : palette.muted}
-            lineWidth={highlighted && focusContext ? 1.8 : 1.0}
-            dashed
-            dashSize={0.22}
-            gapSize={0.16}
-            transparent
-            opacity={highlighted ? (focusContext ? 0.65 : 0.22) : 0.06}
+            start={[fp.x, fp.y + getFacetRadius(f.id) * 0.4, fp.z]}
+            end={[tp.x, tp.y - 0.08, tp.z]}
+            radius={highlighted && focusContext ? 0.022 : 0.014}
+            color={highlighted && focusContext ? palette.edgePos : '#7d8e9d'}
+            opacity={highlighted ? (focusContext ? 0.72 : 0.25) : 0.06}
+            tubularSegments={isMobile ? 10 : 14}
           />
         );
       })}
 
+      {/* Cross-Tier Vertical Curved Rods: Traits -> Meta-Traits */}
       {model.traits.map((t) => {
         const tp = layout.positions[t.id];
         const mp = layout.positions[t.metaTraitId];
         if (!tp || !mp) return null;
         const highlighted = !focusContext || (focusContext.has(t.id) && focusContext.has(t.metaTraitId));
         return (
-          <Line
+          <HierarchyRod
             key={`v_t_${t.id}`}
-            points={[
-              [tp.x, tp.y + 0.12, tp.z],
-              [mp.x, mp.y - 0.14, mp.z],
-            ]}
-            color={highlighted && focusContext ? palette.edgePos : palette.muted}
-            lineWidth={highlighted && focusContext ? 2.1 : 1.15}
-            dashed
-            dashSize={0.24}
-            gapSize={0.16}
-            transparent
-            opacity={highlighted ? (focusContext ? 0.72 : 0.28) : 0.08}
+            start={[tp.x, tp.y + getTraitRadius(t.id) * 0.4, tp.z]}
+            end={[mp.x, mp.y - 0.08, mp.z]}
+            radius={highlighted && focusContext ? 0.028 : 0.018}
+            color={highlighted && focusContext ? palette.edgePos : '#7d8e9d'}
+            opacity={highlighted ? (focusContext ? 0.78 : 0.32) : 0.08}
+            tubularSegments={isMobile ? 10 : 14}
           />
         );
       })}
@@ -412,6 +647,7 @@ function TowerScene({
           if (!ip || !fp) return null;
           const isRel = !focusContext || focusContext.has(item.id);
           const color = palette.traits[item.traitId] ?? palette.edgePos;
+          const r = item.isShortForm ? 0.095 : 0.068;
           return (
             <group key={item.id}>
               {(!focusContext || focusContext.has(item.facetId)) && (
@@ -430,20 +666,26 @@ function TowerScene({
                 />
               )}
               <mesh
-                position={[ip.x, ip.y + 0.08, ip.z]}
+                position={[ip.x, ip.y + r, ip.z]}
                 onClick={(e) => {
                   e.stopPropagation();
                   onSelectNode(item.facetId);
                 }}
               >
-                <sphereGeometry args={[item.isShortForm ? 0.095 : 0.068, 10, 10]} />
-                <meshStandardMaterial color={color} roughness={0.35} transparent opacity={isRel ? 0.85 : 0.15} />
+                <sphereGeometry args={[r, 12, 12]} />
+                <meshPhysicalMaterial
+                  color={color}
+                  roughness={0.18}
+                  clearcoat={0.9}
+                  transparent
+                  opacity={isRel ? 0.9 : 0.16}
+                />
               </mesh>
             </group>
           );
         })}
 
-      {/* Level 1 Facet Within-Tier Edges (Colorblind-Safe: Solid Slate-Blue vs. Dashed Vermilion) */}
+      {/* Level 1 Facet Within-Tier 3D Cylindrical Cables */}
       {model.edges.facets.map((e) => {
         if (!shouldShowEdge(e.source, e.target, e.weight, true)) return null;
         const a = layout.positions[e.source];
@@ -456,26 +698,28 @@ function TowerScene({
             focusContext.has(e.target) &&
             (e.source === activeFocusId || e.target === activeFocusId));
         const isNeg = e.weight < 0;
-        const baseColor = isNeg ? palette.edgeNeg : palette.edgePos;
-        const lw = Math.max(1.0, Math.min(4.4, Math.abs(e.weight) * 11)) * (patternKind ? 1.3 : 1);
-        const pts = makeArchedPoints([a.x, a.y + 0.08, a.z], [b.x, b.y + 0.08, b.z], 0.25 + Math.abs(e.weight) * 0.52);
+        const rA = getFacetRadius(e.source);
+        const rB = getFacetRadius(e.target);
+        const tubeRadius = Math.max(0.022, Math.min(0.052, Math.abs(e.weight) * 0.14)) * (patternKind ? 1.2 : 1);
 
         return (
-          <Line
+          <CableTube
             key={`fe_${e.source}_${e.target}`}
-            points={pts}
-            color={baseColor}
-            lineWidth={lw}
-            dashed={isNeg}
-            dashSize={0.28}
-            gapSize={0.18}
-            transparent
-            opacity={(isRel ? (patternKind ? 0.92 : 0.62) : 0.08) * tierDimOpacity('facet')}
+            start={[a.x, a.y + rA * 0.48, a.z]}
+            end={[b.x, b.y + rB * 0.48, b.z]}
+            archHeight={0.16 + Math.abs(e.weight) * 0.38}
+            radius={tubeRadius}
+            isNegative={isNeg}
+            color={palette.edgePos}
+            stripedTexture={stripedTexture}
+            opacity={(isRel ? (patternKind ? 0.98 : 0.88) : 0.14) * tierDimOpacity('facet')}
+            tubularSegments={tubularSegs}
+            radialSegments={radialSegs}
           />
         );
       })}
 
-      {/* Level 2 Trait Within-Tier Edges */}
+      {/* Level 2 Trait Within-Tier 3D Cylindrical Cables */}
       {model.edges.traits.map((e) => {
         if (!shouldShowEdge(e.source, e.target, e.weight, false)) return null;
         const a = layout.positions[e.source];
@@ -483,23 +727,28 @@ function TowerScene({
         if (!a || !b) return null;
         const isRel = !focusContext || e.source === activeFocusId || e.target === activeFocusId;
         const isNeg = e.weight < 0;
-        const pts = makeArchedPoints([a.x, a.y + 0.12, a.z], [b.x, b.y + 0.12, b.z], 0.35 + Math.abs(e.weight) * 0.55);
+        const rA = getTraitRadius(e.source);
+        const rB = getTraitRadius(e.target);
+        const tubeRadius = Math.max(0.03, Math.min(0.064, Math.abs(e.weight) * 0.12));
+
         return (
-          <Line
+          <CableTube
             key={`te_${e.source}_${e.target}`}
-            points={pts}
-            color={isNeg ? palette.edgeNeg : palette.edgePos}
-            lineWidth={Math.max(1.4, Math.min(5.0, Math.abs(e.weight) * 9.5))}
-            dashed={isNeg}
-            dashSize={0.32}
-            gapSize={0.18}
-            transparent
-            opacity={(isRel ? 0.78 : 0.12) * tierDimOpacity('trait')}
+            start={[a.x, a.y + rA * 0.48, a.z]}
+            end={[b.x, b.y + rB * 0.48, b.z]}
+            archHeight={0.22 + Math.abs(e.weight) * 0.42}
+            radius={tubeRadius}
+            isNegative={isNeg}
+            color={palette.edgePos}
+            stripedTexture={stripedTexture}
+            opacity={(isRel ? 0.94 : 0.18) * tierDimOpacity('trait')}
+            tubularSegments={tubularSegs}
+            radialSegments={radialSegs}
           />
         );
       })}
 
-      {/* Level 3 Meta-Trait Edges */}
+      {/* Level 3 Meta-Trait Within-Tier 3D Cylindrical Cables */}
       {model.edges.metaTraits.map((e) => {
         if (edgeFilter === 'positive' && e.weight < 0) return null;
         if (edgeFilter === 'negative' && e.weight > 0) return null;
@@ -508,28 +757,32 @@ function TowerScene({
         if (!a || !b) return null;
         const isRel = !focusContext || e.source === activeFocusId || e.target === activeFocusId;
         const isNeg = e.weight < 0;
-        const pts = makeArchedPoints([a.x, a.y + 0.14, a.z], [b.x, b.y + 0.14, b.z], 0.42);
+        const rA = getMetaRadius(e.source);
+        const rB = getMetaRadius(e.target);
+
         return (
-          <Line
+          <CableTube
             key={`me_${e.source}_${e.target}`}
-            points={pts}
-            color={isNeg ? palette.edgeNeg : palette.edgePos}
-            lineWidth={Math.max(1.8, Math.abs(e.weight) * 7.5)}
-            dashed={isNeg}
-            dashSize={0.35}
-            gapSize={0.2}
-            transparent
-            opacity={(isRel ? 0.85 : 0.18) * tierDimOpacity('meta')}
+            start={[a.x, a.y + rA * 0.48, a.z]}
+            end={[b.x, b.y + rB * 0.48, b.z]}
+            archHeight={0.28}
+            radius={Math.max(0.038, Math.abs(e.weight) * 0.1)}
+            isNegative={isNeg}
+            color={palette.edgePos}
+            stripedTexture={stripedTexture}
+            opacity={(isRel ? 0.96 : 0.22) * tierDimOpacity('meta')}
+            tubularSegments={tubularSegs}
+            radialSegments={radialSegs}
           />
         );
       })}
 
-      {/* Level 1: 28 Facet Nodes */}
+      {/* Level 1: 28 Facet Glossy Enamel Spheres */}
       {model.facets.map((f) => {
         const p = layout.positions[f.id];
         const score = profile.facets[f.id];
         const pct = score?.percentile ?? 50;
-        const radius = 0.16 + (pct / 100) * 0.22;
+        const radius = getFacetRadius(f.id);
         const color = palette.traits[f.traitId] ?? palette.edgePos;
         const isSelected = selectedId === f.id;
         const isHovered = hoveredId === f.id;
@@ -541,11 +794,19 @@ function TowerScene({
           isHovered ||
           (tierFocus === 'facet' && !isMobile) ||
           (focusContext !== null && isRelated);
+        const opacity = (isRelated ? 1 : 0.22) * tierDimOpacity('facet');
 
         return (
-          <group key={f.id} position={[p.x, p.y + radius + 0.04, p.z]}>
+          <group key={f.id} position={[p.x, p.y, p.z]}>
+            {/* Grounded micro contact shadow disc on glass */}
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+              <planeGeometry args={[radius * 2.9, radius * 2.9]} />
+              <meshBasicMaterial map={shadowTexture} transparent opacity={opacity * 0.85} depthWrite={false} />
+            </mesh>
+
             {/* Enlarged invisible hit-sphere for easy mobile thumb tapping */}
             <mesh
+              position={[0, radius, 0]}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectNode(isSelected ? null : f.id);
@@ -563,26 +824,32 @@ function TowerScene({
               <sphereGeometry args={[radius * (isMobile ? 1.85 : 1.35), 12, 12]} />
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
-            <mesh>
-              <sphereGeometry args={[radius, isMobile ? 18 : 24, isMobile ? 18 : 24]} />
-              <meshStandardMaterial
+
+            <mesh position={[0, radius, 0]}>
+              <sphereGeometry args={[radius, isMobile ? 22 : 32, isMobile ? 22 : 32]} />
+              <meshPhysicalMaterial
                 color={color}
-                roughness={0.28}
-                metalness={0.08}
+                roughness={0.14}
+                metalness={0.04}
+                clearcoat={1.0}
+                clearcoatRoughness={0.07}
+                envMapIntensity={1.25}
                 emissive={isSelected || isHovered ? color : '#000000'}
-                emissiveIntensity={isSelected || isHovered ? 0.35 : 0}
-                transparent
-                opacity={(isRelated ? 0.96 : 0.2) * tierDimOpacity('facet')}
+                emissiveIntensity={isSelected || isHovered ? 0.28 : 0}
+                transparent={opacity < 0.99}
+                opacity={opacity}
               />
             </mesh>
+
             {isSelected && (
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -radius + 0.02, 0]}>
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]}>
                 <ringGeometry args={[radius + 0.08, radius + 0.16, 28]} />
                 <meshBasicMaterial color={palette.ink} />
               </mesh>
             )}
+
             {showLabel && (
-              <Billboard position={[0, radius + 0.24, 0]}>
+              <Billboard position={[0, radius * 2 + 0.24, 0]}>
                 <Text
                   fontSize={0.23}
                   color={palette.ink}
@@ -599,21 +866,28 @@ function TowerScene({
         );
       })}
 
-      {/* Level 2: 6 Trait Nodes */}
+      {/* Level 2: 6 Trait Glossy Enamel Spheres */}
       {model.traits.map((t) => {
         const p = layout.positions[t.id];
         const score = profile.traits[t.id];
         const pct = score?.percentile ?? 50;
-        const radius = 0.26 + (pct / 100) * 0.26;
+        const radius = getTraitRadius(t.id);
         const color = palette.traits[t.id] ?? palette.edgePos;
         const isSelected = selectedId === t.id;
         const isHovered = hoveredId === t.id;
         const isRelated = !focusContext || focusContext.has(t.id);
         const label = getConstructLabel(t.id, t.name);
+        const opacity = (isRelated ? 1 : 0.24) * tierDimOpacity('trait');
 
         return (
-          <group key={t.id} position={[p.x, p.y + radius + 0.05, p.z]}>
+          <group key={t.id} position={[p.x, p.y, p.z]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+              <planeGeometry args={[radius * 2.9, radius * 2.9]} />
+              <meshBasicMaterial map={shadowTexture} transparent opacity={opacity * 0.9} depthWrite={false} />
+            </mesh>
+
             <mesh
+              position={[0, radius, 0]}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectNode(isSelected ? null : t.id);
@@ -631,25 +905,31 @@ function TowerScene({
               <sphereGeometry args={[radius * (isMobile ? 1.7 : 1.3), 14, 14]} />
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
-            <mesh>
-              <sphereGeometry args={[radius, isMobile ? 20 : 28, isMobile ? 20 : 28]} />
-              <meshStandardMaterial
+
+            <mesh position={[0, radius, 0]}>
+              <sphereGeometry args={[radius, isMobile ? 24 : 36, isMobile ? 24 : 36]} />
+              <meshPhysicalMaterial
                 color={color}
-                roughness={0.22}
-                metalness={0.12}
+                roughness={0.13}
+                metalness={0.05}
+                clearcoat={1.0}
+                clearcoatRoughness={0.06}
+                envMapIntensity={1.3}
                 emissive={isSelected || isHovered ? color : '#000000'}
-                emissiveIntensity={isSelected || isHovered ? 0.35 : 0}
-                transparent
-                opacity={(isRelated ? 0.98 : 0.24) * tierDimOpacity('trait')}
+                emissiveIntensity={isSelected || isHovered ? 0.28 : 0}
+                transparent={opacity < 0.99}
+                opacity={opacity}
               />
             </mesh>
+
             {isSelected && (
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -radius + 0.02, 0]}>
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.012, 0]}>
                 <ringGeometry args={[radius + 0.09, radius + 0.18, 28]} />
                 <meshBasicMaterial color={palette.ink} />
               </mesh>
             )}
-            <Billboard position={[0, radius + 0.28, 0]}>
+
+            <Billboard position={[0, radius * 2 + 0.28, 0]}>
               <Text
                 fontSize={isMobile ? 0.29 : 0.31}
                 color={palette.ink}
@@ -665,21 +945,28 @@ function TowerScene({
         );
       })}
 
-      {/* Level 3: 3 Meta-Trait Nodes */}
+      {/* Level 3: 3 Core Force Glossy Enamel Spheres */}
       {model.metaTraits.map((m) => {
         const p = layout.positions[m.id];
         const score = profile.metaTraits[m.id];
         const pct = score?.percentile ?? 50;
-        const radius = 0.34 + (pct / 100) * 0.28;
+        const radius = getMetaRadius(m.id);
         const color = palette.metaTraits[m.id] ?? palette.edgePos;
         const isSelected = selectedId === m.id;
         const isHovered = hoveredId === m.id;
         const isRelated = !focusContext || focusContext.has(m.id);
         const label = getConstructLabel(m.id, m.name);
+        const opacity = (isRelated ? 1 : 0.28) * tierDimOpacity('meta');
 
         return (
-          <group key={m.id} position={[p.x, p.y + radius + 0.06, p.z]}>
+          <group key={m.id} position={[p.x, p.y, p.z]}>
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.004, 0]}>
+              <planeGeometry args={[radius * 2.9, radius * 2.9]} />
+              <meshBasicMaterial map={shadowTexture} transparent opacity={opacity * 0.92} depthWrite={false} />
+            </mesh>
+
             <mesh
+              position={[0, radius, 0]}
               onClick={(e) => {
                 e.stopPropagation();
                 onSelectNode(isSelected ? null : m.id);
@@ -697,31 +984,43 @@ function TowerScene({
               <sphereGeometry args={[radius * (isMobile ? 1.65 : 1.3), 14, 14]} />
               <meshBasicMaterial transparent opacity={0} depthWrite={false} />
             </mesh>
-            <mesh>
-              <octahedronGeometry args={[radius, 2]} />
-              <meshStandardMaterial
+
+            <mesh position={[0, radius, 0]}>
+              <sphereGeometry args={[radius, isMobile ? 26 : 36, isMobile ? 26 : 36]} />
+              <meshPhysicalMaterial
                 color={color}
-                roughness={0.18}
-                metalness={0.16}
+                roughness={0.12}
+                metalness={0.05}
+                clearcoat={1.0}
+                clearcoatRoughness={0.06}
+                envMapIntensity={1.35}
                 emissive={isSelected || isHovered ? color : '#000000'}
-                emissiveIntensity={isSelected || isHovered ? 0.35 : 0}
-                transparent
-                opacity={(isRelated ? 1 : 0.28) * tierDimOpacity('meta')}
+                emissiveIntensity={isSelected || isHovered ? 0.28 : 0}
+                transparent={opacity < 0.99}
+                opacity={opacity}
               />
             </mesh>
+
+            {/* Subtle metallic collar ring beneath apex spheres */}
+            <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.01, 0]}>
+              <ringGeometry args={[radius * 0.62, radius * 0.74, 32]} />
+              <meshStandardMaterial color="#b4c0ca" metalness={0.6} roughness={0.25} transparent opacity={opacity * 0.65} />
+            </mesh>
+
             {isSelected && (
-              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, -radius + 0.02, 0]}>
+              <mesh rotation={[-Math.PI / 2, 0, 0]} position={[0, 0.014, 0]}>
                 <ringGeometry args={[radius + 0.1, radius + 0.2, 28]} />
                 <meshBasicMaterial color={palette.ink} />
               </mesh>
             )}
-            <Billboard position={[0, radius + 0.32, 0]}>
+
+            <Billboard position={[0, radius * 2 + (m.id === 'm_1' ? 0.44 : 0.24), 0]}>
               <Text
-                fontSize={isMobile ? 0.34 : 0.36}
+                fontSize={isMobile ? 0.28 : 0.29}
                 color={palette.ink}
                 anchorX="center"
                 anchorY="bottom"
-                outlineWidth={0.035}
+                outlineWidth={0.03}
                 outlineColor={palette.paper}
               >
                 {`${label.consumerName} (${Math.round(pct)}%)`}
@@ -751,7 +1050,13 @@ export function Tower3D(props: Tower3DProps & { fallback2D?: ReactNode }) {
     <WebGLErrorBoundary fallback={fallback2D ?? null}>
       <Canvas
         dpr={sceneProps.isMobile ? [1, 1.5] : [1, 2]}
-        gl={{ antialias: true, preserveDrawingBuffer: true, powerPreference: 'high-performance' }}
+        gl={{
+          antialias: true,
+          preserveDrawingBuffer: true,
+          powerPreference: 'high-performance',
+          toneMapping: THREE.ACESFilmicToneMapping,
+          toneMappingExposure: 1.04,
+        }}
         camera={{ position: CAMERA_PRESETS.iso.pos, fov: 42, near: 0.1, far: 120 }}
         onPointerMissed={() => sceneProps.onSelectNode(null)}
         style={{ width: '100%', height: '100%', touchAction: 'none' }}
